@@ -5,7 +5,7 @@ import moment from 'moment';
 import datePickerZhCN from 'antd/es/date-picker/locale/zh_CN';
 import { get } from '../lib';
 import './aiCompetition.css';
-import { sharedSelections } from './aiCompetitionShared';
+import { selectionSources, sharedSelections } from './aiCompetitionShared';
 
 const periodLabels: Record<string, string> = { day: '统计归属日期', month: '统计归属月份', quarter: '统计归属季度', year: '统计归属年份' };
 const periodFormats: Record<string, string> = { month: 'YYYY年MM月', quarter: 'YYYY年第Q季度', year: 'YYYY年' };
@@ -21,6 +21,32 @@ const OutcomeCell = ({ result }: { result: any }) => <Tooltip title={result.reas
     <ReturnValue value={result.netReturnPct ?? result.markReturnPct} /></div>
   <div className="ai-sub">{result.exitDate || result.entryDate || '尚未入场'}{result.holdDays !== null ? ` · ${result.holdDays}交易日` : ''}{result.status === 'OPEN' ? ' · 浮动' : ''}</div>
 </Tooltip>;
+
+const selectionValue = (value?: string | null) => value?.trim() || '未知';
+
+const SelectionFacts = ({ candidate }: { candidate: {
+  alertDate?: string | null; alertDateScope?: string; decisionDate?: string | null; ruleId?: string | null;
+} }) => {
+  const alertDate = selectionValue(candidate.alertDate);
+  return <>
+    原报警日 {alertDate}{alertDate !== '未知' && candidate.alertDateScope === 'CURRENT_SOURCE_LOOKUP' && '（当前源补查）'}
+    {' · '}选股日 {selectionValue(candidate.decisionDate)}
+    {' · '}规则 {selectionValue(candidate.ruleId)}
+  </>;
+};
+
+const SourceBadges = ({ stock, date }: { stock?: { members: Parameters<typeof selectionSources>[0] }; date?: string }) => {
+  const { qualityTeams, hasFacai, otherTeams } = selectionSources(stock?.members || [], date);
+  return (
+    <Space size={[0, 4]} wrap>
+      {qualityTeams.length > 0 && <Tag color="blue">
+        {qualityTeams.length === 2 ? 'Codex、Kimi · 同源质量框架' : `${qualityTeams[0]} · 质量框架`}
+      </Tag>}
+      {hasFacai && <Tag color="gold">facai · CHIP / DMI 规则</Tag>}
+      {otherTeams.map(team => <Tag key={team}>{team === 'Deepseek' ? 'facai' : team} · 来源未归类</Tag>)}
+    </Space>
+  );
+};
 
 export default function AiCompetitionView(): JSX.Element {
   const [data, setData] = useState<any>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
@@ -54,14 +80,13 @@ export default function AiCompetitionView(): JSX.Element {
   }) })), [data, search, outcomeFilter, listScope, evalMode, sharedFilter, sharedMap]);
   const matchedSymbols = new Set(filtered.flatMap((team: any) => team.rows.map((r: any) => r.symbol)));
   const sharedRows = shared.filter(stock => matchedSymbols.has(stock.symbol));
-  const SharedBadge = ({ stock, date }: { stock: any; date?: string }) => <><Tag color={stock?.teamCount === 3 ? 'purple' : stock?.teamCount === 2 ? 'blue' : 'default'}>{stock?.teamCount || 1}队选过</Tag>{date && stock?.sharedDates.find((d: any) => d.date === date) && <Tag color="cyan">同日{stock.sharedDates.find((d: any) => d.date === date).teams.length}队</Tag>}</>;
   const columns: any[] = [
-    { title: '股票 / 团队共识', key: 'stock', width: 210, fixed: 'left', render: (_: any, r: any) => <div><strong>{r.name}</strong><div className="ai-sub">{r.symbol}</div><div><Tag>{r.family}</Tag></div><SharedBadge stock={sharedMap.get(r.symbol)} date={r.decisionDate} /></div> },
+    { title: '股票 / 选股来源', key: 'stock', width: 245, fixed: 'left', render: (_: any, r: any) => <div><strong>{r.name}</strong><div className="ai-sub">{r.symbol}</div><div><Tag>{r.family}</Tag></div><SourceBadges stock={sharedMap.get(r.symbol)} date={r.decisionDate} /></div> },
     { title: 'Industry', dataIndex: 'industry', width: 100, render: (v: string, r: any) => <Tooltip title={`行业口径：当前映射${r.industryAsOf ? `，记录于${r.industryAsOf}` : ''}`}>{v || '未映射'}</Tooltip> },
-    { title: '选股日期 / 收盘价', key: 'decision', width: 155, sorter: (a: any, b: any) => a.decisionDate.localeCompare(b.decisionDate), render: (_: any, r: any) => <><strong>{r.decisionDate}</strong><div>¥{format(r.decisionPrice)}</div><Tag color={r.captureScope === 'RECONSTRUCTED' ? 'orange' : 'blue'}>{r.captureScope === 'RECONSTRUCTED' ? '历史重建' : r.captureScope === 'OBSERVED' ? '日结捕获' : '已记录候选'}</Tag></> },
-    { title: '报警日期 / 收盘价', key: 'alert', width: 135, render: (_: any, r: any) => <Tooltip title={r.alertDateScope === 'CURRENT_SOURCE_LOOKUP' ? '报警日期由当前源补查，未作为历史快照记录' : r.alertDateScope === 'MISSING' ? '缺少可验证的报警日期' : '已记录的报警基准'}><div>{r.alertDate || '未记录'}<div>¥{format(r.alertPrice)}</div></div></Tooltip> },
+    { title: '选股日期 / 收盘价', key: 'decision', width: 155, sorter: (a: any, b: any) => (a.decisionDate || '').localeCompare(b.decisionDate || ''), render: (_: any, r: any) => <><strong>{selectionValue(r.decisionDate)}</strong><div>¥{format(r.decisionPrice)}</div><Tag color={r.captureScope === 'RECONSTRUCTED' ? 'orange' : 'blue'}>{r.captureScope === 'RECONSTRUCTED' ? '历史重建' : r.captureScope === 'OBSERVED' ? '日结捕获' : '已记录候选'}</Tag></> },
+    { title: '报警日期 / 收盘价', key: 'alert', width: 135, render: (_: any, r: any) => <Tooltip title={r.alertDateScope === 'CURRENT_SOURCE_LOOKUP' ? '报警日期由当前源补查，未作为历史快照记录' : r.alertDateScope === 'MISSING' ? '缺少可验证的报警日期' : '已记录的报警基准'}><div>{selectionValue(r.alertDate)}<div>¥{format(r.alertPrice)}</div></div></Tooltip> },
     { title: '最新价 / 较报警涨跌', key: 'move', width: 155, sorter: (a: any, b: any) => (a.moveSinceAlertPct ?? -Infinity) - (b.moveSinceAlertPct ?? -Infinity), render: (_: any, r: any) => <><div>¥{format(r.currentPrice)} <ReturnValue value={r.moveSinceAlertPct} /></div><div className="ai-sub">行情 {r.currentPriceDate || '缺失'}</div><div className="ai-sub">较选股 <ReturnValue value={r.moveSinceSelectionPct} /></div></> },
-    { title: '执行策略 · TP / SL / H', key: 'terms', width: 180, render: (_: any, r: any) => <><strong>{r.ruleId}</strong><div>TP {format(r.tp, 0)}% / SL {format(r.sl, 0)}%</div><div className="ai-sub">H {r.horizon ?? '—'}个股交易日 · 限价 ¥{format(r.limitPrice)}</div></> },
+    { title: '执行策略 · TP / SL / H', key: 'terms', width: 180, render: (_: any, r: any) => <><strong>{selectionValue(r.ruleId)}</strong><div>TP {format(r.tp, 0)}% / SL {format(r.sl, 0)}%</div><div className="ai-sub">H {r.horizon ?? '—'}个股交易日 · 限价 ¥{format(r.limitPrice)}</div></> },
     { title: '原策略候选假设', key: 'own', width: 190, render: (_: any, r: any) => <OutcomeCell result={r.own} /> },
     { title: '共同基准 · TP15/SL8/H60', key: 'benchmark', width: 200, render: (_: any, r: any) => <OutcomeCell result={r.benchmark} /> },
     { title: '实际操盘 / 未执行原因', key: 'actual', width: 175, render: (_: any, r: any) => <><Tag color={r.actual.status === 'NOT_BOUGHT' ? 'default' : 'purple'}>{r.actual.status === 'NOT_BOUGHT' ? '未买入' : r.actual.status === 'CLOSED' ? '实际已平仓' : '实际持仓'}</Tag>{r.actual.status === 'CLOSED' && <ReturnValue value={r.actual.returnPct} />}<div className="ai-sub">{reasons[r.status] || r.status}</div><Tooltip title={r.reason}><span className="ai-sub">{r.marketWindow === 'GOOD_ALLOW' ? '窗口允许' : r.marketWindow === 'NEUTRAL_WAIT' ? '中性等待' : r.marketWindow === 'BAD_GUARD' ? '坏窗口防守' : r.marketWindow}</span></Tooltip></> },
@@ -83,10 +108,18 @@ export default function AiCompetitionView(): JSX.Element {
   const sharedColumns: any[] = [
     { title: '股票', key: 'stock', fixed: 'left', width: 150, render: (_: any, r: any) => <><strong>{r.name}</strong><div className="ai-sub">{r.symbol}</div></> },
     { title: 'Industry', dataIndex: 'industry', width: 90 },
-    { title: '团队共识', key: 'shared', width: 125, render: (_: any, r: any) => <><SharedBadge stock={r} /><div className="ai-sub">{r.sharedDates.length ? `同日共识 ${r.sharedDates.length}次` : r.teamCount === 1 ? '仅1队选择' : '选股日期不同'}</div></> },
+    {
+      title: '选股来源对照', key: 'shared', width: 230,
+      render: (_: any, stock: any) => <>
+        <SourceBadges stock={stock} />
+        <div className="ai-sub">
+          {stock.teamCount} 队曾选{stock.sharedDates.length > 0 && ` · 同日入选 ${stock.sharedDates.length} 日`}
+        </div>
+      </>,
+    },
     ...(data?.teams || []).map((team: any) => ({ title: team.label, key: team.id, width: 210, render: (_: any, stock: any) => {
       const member = stock.members.find((m: any) => m.id === team.id), r = member?.latest;
-      return r ? <><strong>{r.decisionDate} · ¥{format(r.decisionPrice)}</strong><div className="ai-sub">{r.ruleId} · {member.candidates.length}次选择</div><OutcomeCell result={r[evalMode]} /></> : <span className="ai-sub">当前列表范围内未选</span>;
+      return r ? <><strong>{selectionValue(r.decisionDate)} · ¥{format(r.decisionPrice)}</strong><div className="ai-sub">{selectionValue(r.ruleId)} · {member.candidates.length}次选择</div><OutcomeCell result={r[evalMode]} /></> : <span className="ai-sub">当前列表范围内未选</span>;
     } })),
   ];
   const rankingColumns = (actual: boolean): any[] => [
@@ -121,25 +154,35 @@ export default function AiCompetitionView(): JSX.Element {
     {loading && !data ? <div className="ai-loading"><Spin size="large" tip="读取三队账本并评估候选…" /></div> : data && <>
       <div className="ai-team-summary">{data.teams.map((team: any, index: number) => <Card key={team.id} className={`ai-team-card ai-team-${index}`}><div className="ai-sub">{team.label}</div><div className="ai-big">{team.allCount}<span>已记录候选</span></div><div className="ai-sub">账本截至 {team.latestDate} · 归档 {team.hiddenOlder}条</div></Card>)}</div>
       <section className="ai-section"><div className="ai-section-title"><span className="ai-number">01</span><div><h2>候选股票跟踪</h2><p>候选计划、假设结果与实际操作分别展示。列表时效不影响历史统计。</p></div></div>
-        <div className="ai-consensus-summary"><span>当前列表范围：</span>{[3, 2, 1].map(count => <Button key={count} type={sharedFilter === String(count) ? 'primary' : 'default'} onClick={() => setSharedFilter(sharedFilter === String(count) ? 'all' : String(count))}>{count === 1 ? '仅1队' : `${count}队共同`} {shared.filter(stock => stock.teamCount === count).length}只</Button>)}</div>
+        <div className="ai-consensus-summary"><span>当前列表范围：</span>{[3, 2, 1].map(count => <Button key={count} type={sharedFilter === String(count) ? 'primary' : 'default'} onClick={() => setSharedFilter(sharedFilter === String(count) ? 'all' : String(count))}>{count === 1 ? '仅1队' : `${count}队曾选`} {shared.filter(stock => stock.teamCount === count).length}只</Button>)}</div>
         <Space wrap className="ai-filters"><Input.Search aria-label="搜索候选股票" placeholder="代码、名称、行业、策略" value={search} onChange={e => setSearch(e.target.value)} style={{ width: 260 }} allowClear />
           <Select aria-label="列表范围" value={listScope} onChange={setListScope} style={{ width: 185 }}><Select.Option value="active">有效期内候选</Select.Option><Select.Option value="archive">归档候选</Select.Option><Select.Option value="all">全部历史候选</Select.Option></Select>
           <Select aria-label="结果筛选口径" value={evalMode} onChange={setEvalMode} style={{ width: 205 }}><Select.Option value="own">按原策略假设筛选</Select.Option><Select.Option value="benchmark">按共同基准筛选</Select.Option></Select>
           <Select aria-label="结果状态" value={outcomeFilter} onChange={setOutcomeFilter} style={{ width: 175 }}><Select.Option value="all">全部结果</Select.Option><Select.Option value="completed">已完结</Select.Option><Select.Option value="open">跟踪 / 待入场</Select.Option><Select.Option value="TP">止盈 TP</Select.Option><Select.Option value="SL">止损 SL</Select.Option><Select.Option value="EXPIRED_UNFILLED">限价未成交</Select.Option></Select>
-          <Select aria-label="团队共识筛选" value={sharedFilter} onChange={setSharedFilter} style={{ width: 190 }}><Select.Option value="all">全部团队选择</Select.Option><Select.Option value="shared">至少2队共同</Select.Option><Select.Option value="3">3队共同</Select.Option><Select.Option value="2">恰好2队共同</Select.Option><Select.Option value="1">仅1队选择</Select.Option></Select>
+          <Select aria-label="按入选团队数筛选" value={sharedFilter} onChange={setSharedFilter} style={{ width: 190 }}><Select.Option value="all">全部团队选择</Select.Option><Select.Option value="shared">至少2队曾选</Select.Option><Select.Option value="3">3队曾选</Select.Option><Select.Option value="2">恰好2队曾选</Select.Option><Select.Option value="1">仅1队选择</Select.Option></Select>
         </Space>
-        <p className="ai-note">共识按当前列表范围内的相同股票代码统计，每队只计一次；“同日共识”另按选股日期核对。搜索与结果筛选不改变参与团队数；对照展示各队最近一次选择及所选口径的假设结果，可展开查看全部日期。</p>
-        <Tabs defaultActiveKey="shared"><Tabs.TabPane key="shared" tab={`跨队选股对照 (${sharedRows.length})`}>
-          {data.teams.some((team: any) => team.warnings.length) && <Alert type="info" showIcon message="旧历史来自已记录流水，部分门控前候选缺失；共同选股统计只比较已记录候选。" style={{ marginBottom: 12 }} />}
-          <Table rowKey="symbol" size="small" loading={loading} columns={sharedColumns} dataSource={sharedRows} scroll={{ x: 1040 }} pagination={{ defaultPageSize: 15, showSizeChanger: true, pageSizeOptions: ['15', '30', '60'], showTotal: n => `共${n}只股票` }} locale={{ emptyText: <Empty description="当前范围暂无候选" /> }} expandable={{ columnWidth: 34, expandedRowRender: (stock: any) => <div className="ai-detail">
-            {stock.members.map((member: any) => <div key={member.id} className="ai-consensus-member"><strong>{member.label}</strong>{member.candidates.map((r: any) => <p key={r.id}>{r.decisionDate} · {r.ruleId} · ¥{format(r.decisionPrice)} · {labels[r[evalMode].status] || r[evalMode].status} <ReturnValue value={r[evalMode].netReturnPct ?? r[evalMode].markReturnPct} /></p>)}</div>)}
-            <p><strong>同日共识：</strong>{stock.sharedDates.length ? stock.sharedDates.map((d: any) => `${d.date}（${d.teams.join(' / ')}）`).join('；') : '当前范围内没有两个团队在同一天选择'}</p>
+        <p className="ai-note">Codex 与 Kimi 的 Q_CHIP、Q_CGAP 共用质量选股框架，facai 使用 CHIP / DMI 筛选。入选团队数按当前列表范围内的股票统计，同日入选按选股日核对。展开可查看各队的每次选股记录。</p>
+        <Tabs defaultActiveKey="shared"><Tabs.TabPane key="shared" tab={`选股来源对照 (${sharedRows.length})`}>
+          {data.teams.some((team: any) => team.warnings.length) && <Alert type="info" showIcon message="旧历史来自已记录流水，部分门控前候选缺失；来源对照基于已记录候选。" style={{ marginBottom: 12 }} />}
+          <Table rowKey="symbol" size="small" loading={loading} columns={sharedColumns} dataSource={sharedRows} scroll={{ x: 1140 }} pagination={{ defaultPageSize: 15, showSizeChanger: true, pageSizeOptions: ['15', '30', '60'], showTotal: n => `共${n}只股票` }} locale={{ emptyText: <Empty description="当前范围暂无候选" /> }} expandable={{ columnWidth: 34, expandedRowRender: (stock: any) => <div className="ai-detail">
+            {stock.members.map((member: any) => (
+              <div key={member.id} className="ai-consensus-member">
+                <strong>{member.label}</strong>
+                {member.candidates.map((r: any) => (
+                  <p key={r.id}>
+                    <SelectionFacts candidate={r} /> · ¥{format(r.decisionPrice)} · {labels[r[evalMode].status] || r[evalMode].status} <ReturnValue value={r[evalMode].netReturnPct ?? r[evalMode].markReturnPct} />
+                  </p>
+                ))}
+              </div>
+            ))}
+            <p><strong>同日入选：</strong>{stock.sharedDates.length ? stock.sharedDates.map((d: any) => `${d.date}（${d.teams.join(' / ')}）`).join('；') : '当前范围内没有两个团队在同一天选择'}</p>
           </div> }} />
         </Tabs.TabPane>{filtered.map((team: any) => <Tabs.TabPane key={team.id} tab={`${team.label} (${team.rows.length})`}>
           {team.warnings.map((warning: string) => <Alert key={warning} type="info" showIcon message={warning} style={{ marginBottom: 10 }} />)}
-          <Table rowKey="id" size="small" loading={loading} columns={columns} dataSource={team.rows} scroll={{ x: 2050 }} pagination={{ defaultPageSize: 15, showSizeChanger: true, pageSizeOptions: ['15', '30', '60'], showTotal: n => `共${n}条候选` }} locale={{ emptyText: <Empty description="当前范围暂无候选" /> }} expandable={{ expandedRowRender: (r: any) => <div className="ai-detail">
+          <Table rowKey="id" size="small" loading={loading} columns={columns} dataSource={team.rows} scroll={{ x: 2090 }} pagination={{ defaultPageSize: 15, showSizeChanger: true, pageSizeOptions: ['15', '30', '60'], showTotal: n => `共${n}条候选` }} locale={{ emptyText: <Empty description="当前范围暂无候选" /> }} expandable={{ expandedRowRender: (r: any) => <div className="ai-detail">
             <p><strong>其他团队选择：</strong>{sharedMap.get(r.symbol)?.members.map((m: any) => `${m.label}：${m.candidates.map((c: any) => c.decisionDate).filter((d: string, i: number, a: string[]) => a.indexOf(d) === i).join('、')}`).join('；')}</p>
-            <p><strong>策略版本：</strong>{r.strategyVersion} · <strong>执行模型：</strong>{r.executionModel} · <strong>选股规则：</strong>{r.selectionReason}</p>
+            <p><SelectionFacts candidate={r} /></p>
+            <p><strong>策略版本：</strong>{r.strategyVersion} · <strong>执行模型：</strong>{r.executionModel} · <strong>选股依据：</strong>{selectionValue(r.selectionReason)}</p>
             <p><strong>原策略假设：</strong>{r.own.reason}；入场 {r.own.entryDate || '—'} @ ¥{format(r.own.entryPrice)}，退出 {r.own.exitDate || '—'} @ ¥{format(r.own.exitPrice)}，历时 {r.own.calendarDays ?? '—'}自然日。</p>
             <p><strong>共同基准：</strong>{r.benchmark.reason}；入场 {r.benchmark.entryDate || '—'} @ ¥{format(r.benchmark.entryPrice)}，退出 {r.benchmark.exitDate || '—'} @ ¥{format(r.benchmark.exitPrice)}。</p>
             <p><strong>数据来源：</strong>{r.captureScope} · 捕获时间 {r.capturedAt || '旧账本未记录'} · 选股距今 {r.ageDays}天 · 行业 {r.industryScope}。<strong>原始未执行原因：</strong>{r.reason}</p>
