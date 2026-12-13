@@ -1,3 +1,4 @@
+import { formatAlertHistoryMetrics } from './alertHistoryMetrics';
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { Button, DatePicker, Select, Space, Card, Row, Col, Spin, message, Statistic, Divider, Tabs, Table, Tag, Tooltip, Modal, List, Badge, Empty, Descriptions, Progress, Switch } from 'antd';
 import { 
@@ -1056,7 +1057,7 @@ const BoardHistory: React.FC = () => {
                 <Tag style={{ fontSize: 13, padding: '4px 10px', color: priceColor, borderColor: priceColor }}>{priceText}</Tag>
               </Space>
               <div style={{ marginTop: 4, fontSize: 12, color: '#595959' }}>报警日期：{latestAlert.datestr}</div>
-              {latestAlert.alert_decision && <div style={{ marginTop: 2, fontSize: 12, color: latestAlert.record_type === 'Record1' ? '#ad6800' : '#531dab' }}>{latestAlert.alert_decision}</div>}
+              {latestAlert.alert_decision && <div style={{ marginTop: 2, fontSize: 12, color: latestAlert.record_type === 'Record1' ? '#ad6800' : '#531dab' }}>{formatAlertHistoryMetrics(latestAlert.alert_decision)}</div>}
             </div>
           );
         }

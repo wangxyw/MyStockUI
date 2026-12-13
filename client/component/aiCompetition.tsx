@@ -65,7 +65,20 @@ export default function AiCompetitionView(): JSX.Element {
     { title: '原策略候选假设', key: 'own', width: 190, render: (_: any, r: any) => <OutcomeCell result={r.own} /> },
     { title: '共同基准 · TP15/SL8/H60', key: 'benchmark', width: 200, render: (_: any, r: any) => <OutcomeCell result={r.benchmark} /> },
     { title: '实际操盘 / 未执行原因', key: 'actual', width: 175, render: (_: any, r: any) => <><Tag color={r.actual.status === 'NOT_BOUGHT' ? 'default' : 'purple'}>{r.actual.status === 'NOT_BOUGHT' ? '未买入' : r.actual.status === 'CLOSED' ? '实际已平仓' : '实际持仓'}</Tag>{r.actual.status === 'CLOSED' && <ReturnValue value={r.actual.returnPct} />}<div className="ai-sub">{reasons[r.status] || r.status}</div><Tooltip title={r.reason}><span className="ai-sub">{r.marketWindow === 'GOOD_ALLOW' ? '窗口允许' : r.marketWindow === 'NEUTRAL_WAIT' ? '中性等待' : r.marketWindow === 'BAD_GUARD' ? '坏窗口防守' : r.marketWindow}</span></Tooltip></> },
-    { title: '同策略历史胜率', key: 'history', width: 140, render: (_: any, r: any) => <Tooltip title="同队、同策略版本、同规则的候选假设结果；仅计已完结净收益大于0的样本，非预测胜率"><strong>{r.ruleHistory.winPct === null ? '暂无完结' : `${format(r.ruleHistory.winPct, 1)}%`}<div className="ai-sub">已完结 N={r.ruleHistory.completed}</div></strong></Tooltip> },
+    {
+      title: '已完结假设盈利率',
+      key: 'history',
+      width: 155,
+      render: (_: any, r: any) => (
+        <Tooltip title="截至行情日，同队、同策略版本、同规则的候选按原策略假设退出。扣费后净收益为正的笔数除以全部已完结笔数。历史行同样展示截至行情日的汇总。">
+          <div>
+            <strong>{r.ruleHistory.winPct === null ? '暂无完结' : `${format(r.ruleHistory.winPct, 1)}%`}</strong>
+            <div className="ai-sub">已完结 {r.ruleHistory.completed} 笔</div>
+            <div className="ai-sub">截至 {data.meta.asOf}</div>
+          </div>
+        </Tooltip>
+      ),
+    },
   ];
   const sharedColumns: any[] = [
     { title: '股票', key: 'stock', fixed: 'left', width: 150, render: (_: any, r: any) => <><strong>{r.name}</strong><div className="ai-sub">{r.symbol}</div></> },
@@ -90,7 +103,7 @@ export default function AiCompetitionView(): JSX.Element {
       { title: '候选 / 股票 / 完结', key: 'counts', render: (_: any, r: any) => `${r.candidates} / ${r.uniqueStocks} / ${r.completed}` },
       { title: '入场数', dataIndex: 'entered' },
       { title: 'TP / SL / H退出', key: 'outcomes', render: (_: any, r: any) => `${r.tp} / ${r.sl} / ${r.time}` },
-      { title: '净收益胜率', dataIndex: 'winPct', render: (v: any) => v === null ? '暂无完结' : `${format(v, 1)}%` },
+      { title: '已完结假设盈利率', dataIndex: 'winPct', render: (v: any) => v === null ? '暂无完结' : `${format(v, 1)}%` },
       { title: '跟踪中 / 完结率', key: 'maturity', render: (_: any, r: any) => `${r.open} / ${r.maturityPct === null ? '—' : `${format(r.maturityPct, 1)}%`}` },
       { title: '未成交 / 缺失 / 待入场', key: 'missing', render: (_: any, r: any) => `${r.expired} / ${r.missing} / ${r.pending}` },
       { title: '平均持有交易日', dataIndex: 'avgHoldDays', render: (v: any) => format(v, 1) },
@@ -149,7 +162,7 @@ export default function AiCompetitionView(): JSX.Element {
         </Tabs.TabPane><Tabs.TabPane key="own" tab="候选 · 原策略假设"><p className="ai-note">{data.meta.ownBasis} {data.meta.rankingBasis}</p><Table size="small" rowKey="id" pagination={false} dataSource={data.rankings.own} columns={rankingColumns(false)} scroll={{ x: 1260 }} /></Tabs.TabPane>
           <Tabs.TabPane key="benchmark" tab="候选 · 共同基准"><p className="ai-note">选股后下一市场交易日真实开盘买入，TP15% / SL8% / H60个股交易日，T+1可卖；开盘跳空先处理，同日双触及按SL优先。{data.meta.rankingBasis}</p><Table size="small" rowKey="id" pagination={false} dataSource={data.rankings.benchmark} columns={rankingColumns(false)} scroll={{ x: 1260 }} /></Tabs.TabPane></Tabs>
       </section>
-      <Collapse ghost><Collapse.Panel key="sources" header="查看候选数据来源与升级约束"><p>候选文件由后端服务器读取，浏览器电脑无需存放候选数据。部署后端时必须提供团队数据目录和现有行情数据库；数据目录通过 AI_SIMULATION_ROOT 配置。</p><p>页面读取各队 state/condition_orders.csv，并用 condition_orders_user_view.csv、portfolio_state.json、equity_curve.csv、trades.csv 对账；存在完整快照时合并 07_data_exports/selection_candidates.csv 和每日覆盖表。行业及价格由行情数据库补充。</p><p>读取协议 v{data.meta.dataContractVersion || '1'}：允许新增列及调整列顺序，必需字段不能删除或改名；快照格式升级须先接入适配器并通过兼容测试。策略版本独立保存，未知执行模型明确显示“模型待接入”。缺文件或格式不兼容会报错，保留上次结果并提示未更新，不伪装为零候选。</p></Collapse.Panel><Collapse.Panel key="method" header="查看统计口径与列表时效依据"><p>{data.meta.feeBasis}</p><p>{data.meta.provenance}</p><p>推荐默认展示 {data.meta.policy.defaultDays}天：{data.meta.policy.explanation}</p><p>原策略 H 采用各队冻结时钟：Codex/Kimi 在H到期后的下一有效行情日收盘退出，Deepseek 在H到期当日收盘退出。共同基准在H60到期当日收盘退出。</p><p>历史重建来自当前源，不能作为当时已留存的证据；候选胜率为事后汇总，未完结、未成交和缺失记录均不计入分母。</p></Collapse.Panel></Collapse>
+      <Collapse ghost><Collapse.Panel key="sources" header="查看候选数据来源与升级约束"><p>候选文件由后端服务器读取，浏览器电脑无需存放候选数据。部署后端时必须提供团队数据目录和现有行情数据库；数据目录通过 AI_SIMULATION_ROOT 配置。</p><p>页面读取各队 state/condition_orders.csv，并用 condition_orders_user_view.csv、portfolio_state.json、equity_curve.csv、trades.csv 对账；存在完整快照时合并 07_data_exports/selection_candidates.csv 和每日覆盖表。行业及价格由行情数据库补充。</p><p>读取协议 v{data.meta.dataContractVersion || '1'}：允许新增列及调整列顺序，必需字段不能删除或改名；快照格式升级须先接入适配器并通过兼容测试。策略版本独立保存，未知执行模型明确显示“模型待接入”。缺文件或格式不兼容会报错，保留上次结果并提示未更新，不伪装为零候选。</p></Collapse.Panel><Collapse.Panel key="method" header="查看统计口径与列表时效依据"><p>{data.meta.feeBasis}</p><p>{data.meta.provenance}</p><p>推荐默认展示 {data.meta.policy.defaultDays}天：{data.meta.policy.explanation}</p><p>原策略 H 采用各队冻结时钟：Codex/Kimi 在H到期后的下一有效行情日收盘退出，Deepseek 在H到期当日收盘退出。共同基准在H60到期当日收盘退出。</p><p>历史重建来自当前源，不能作为当时已留存的证据；候选假设盈利率为截至行情日的事后汇总。净收益为正的笔数计为盈利，未完结、未成交和缺失记录不计入分母。</p></Collapse.Panel></Collapse>
     </>}
   </div></ConfigProvider>;
 }

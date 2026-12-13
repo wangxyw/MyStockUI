@@ -1,3 +1,4 @@
+import { formatAlertHistoryMetrics } from './alertHistoryMetrics';
 import {
   Table,
   Form,
@@ -648,7 +649,8 @@ const renderCommentTag = (
   key: string,
   options: { color?: string; fontWeight?: number; fontSize?: number } = {}
 ) => {
-  const displayText = formatCommentTagText(tagText);
+  const formattedTag = formatCommentTagText(tagText);
+  const displayText = formatAlertHistoryMetrics(formattedTag);
   return (
     <Tag
       key={key}
@@ -656,6 +658,7 @@ const renderCommentTag = (
       title={tagText}
       style={{
         marginBottom: 4,
+        whiteSpace: displayText === formattedTag ? undefined : 'normal',
         fontWeight: options.fontWeight,
         fontSize: options.fontSize,
         lineHeight: options.fontSize ? '22px' : undefined,

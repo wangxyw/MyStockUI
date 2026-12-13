@@ -1,3 +1,4 @@
+import { formatAlertHistoryMetrics } from './alertHistoryMetrics';
 /**
  * 交易执行层 — Core A + Short E 策略执行工作台
  *
@@ -270,23 +271,6 @@ async function fetchBatchIndustry(symbols: string[]): Promise<Map<string, string
   }
 }
 
-/** 从决策字符串中解析 胜/均/回 指标 */
-function parseDecisionMetrics(text: string | null | undefined): {
-  winPct: string;
-  avgRet: string;
-  drawdownPct: string;
-} {
-  const empty = { winPct: '—', avgRet: '—', drawdownPct: '—' };
-  if (!text) return empty;
-  const m = text.match(/胜(\d+(?:\.\d+)?)%\s*均(\d+(?:\.\d+)?)%\s*回(\d+(?:\.\d+)?)%/);
-  if (!m) return empty;
-  return {
-    winPct: `${m[1]}%`,
-    avgRet: `${m[2]}%`,
-    drawdownPct: `${m[3]}%`,
-  };
-}
-
 const TradeExecutionView: React.FC<{ recordType?: string }> = ({
   recordType = 'record1',
 }) => {
@@ -508,7 +492,7 @@ const TradeExecutionView: React.FC<{ recordType?: string }> = ({
                             <span style={{ fontSize: 13, color: '#bbb' }}>#{i + 1}</span>
                           </div>
                           <div style={{ marginTop: 5, fontSize: 14, color: '#999' }}>
-                            {c.alert_decision} · 报警 {c.alert_date}
+                            {formatAlertHistoryMetrics(c.alert_decision)} · 报警 {c.alert_date}
                             {entryDayCount != null && (
                               <span style={{ marginLeft: 6, color: entryDayCount <= c.entry_window_days ? '#cf1322' : '#999' }}>
                                 {entryBasisLabel} {entryBasisDate} · 第 {entryDayCount} 天 / 窗口 {c.entry_window_days} 天
@@ -568,14 +552,6 @@ const TradeExecutionView: React.FC<{ recordType?: string }> = ({
                         <Metric label={`严格收益(H${c.max_hold_days})`} value={fmtPct(c.strategy_result_ret_pct, 2)} color={resultColor} />
                         <Metric label="30日参考" value={c.d30_result_label || '—'} color={d30ResultColor} />
                         <Metric label="30日收益" value={fmtPct(c.d30_result_ret_pct, 2)} color={d30ResultColor} />
-                        {(() => {
-                          const m = parseDecisionMetrics(c.alert_decision);
-                          return <Metric label="信号胜/均/回" value={`${m.winPct} / ${m.avgRet} / ${m.drawdownPct}`} />;
-                        })()}
-                        {c.post_alert_decision ? (() => {
-                          const p = parseDecisionMetrics(c.post_alert_decision);
-                          return <Metric label="后市胜/均/回" value={`${p.winPct} / ${p.avgRet} / ${p.drawdownPct}`} color="#fa541c" />;
-                        })() : null}
                         <Metric label="报警日" value={c.alert_date} />
                       </div>
 
@@ -608,7 +584,7 @@ const TradeExecutionView: React.FC<{ recordType?: string }> = ({
                             </span>
                           )}
                           {c.post_alert_decision && (
-                            <span>后市: {c.post_alert_decision.replace('后', '').substring(0, 24)}</span>
+                            <span>后市画像 · {formatAlertHistoryMetrics(c.post_alert_decision)}</span>
                           )}
                           {c.max_240_pct != null && (
                             <span>

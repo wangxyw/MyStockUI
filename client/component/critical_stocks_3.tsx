@@ -1,3 +1,4 @@
+import { formatAlertHistoryMetrics } from './alertHistoryMetrics';
 import {
   Button,
   Checkbox,
@@ -2117,21 +2118,26 @@ const renderPortraitTag = (
   tagText: string,
   key: string,
   options: { color?: string; fontWeight?: number; fontSize?: number } = {}
-) => (
-  <Tag
-    key={key}
-    color={options.color || getPortraitTagColor(tagText)}
-    title={tagText}
-    style={{
-      marginBottom: 4,
-      fontSize: options.fontSize || 15,
-      lineHeight: '24px',
-      fontWeight: options.fontWeight,
-    }}
-  >
-    {formatPortraitTagText(tagText)}
-  </Tag>
-);
+) => {
+  const formattedTag = formatPortraitTagText(tagText);
+  const displayText = formatAlertHistoryMetrics(formattedTag);
+  return (
+    <Tag
+      key={key}
+      color={options.color || getPortraitTagColor(tagText)}
+      title={tagText}
+      style={{
+        marginBottom: 4,
+        whiteSpace: displayText === formattedTag ? undefined : 'normal',
+        fontSize: options.fontSize || 15,
+        lineHeight: '24px',
+        fontWeight: options.fontWeight,
+      }}
+    >
+      {displayText}
+    </Tag>
+  );
+};
 
 const renderPortraitComments = (comments?: string) => {
   if (!comments) return null;

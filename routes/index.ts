@@ -1132,9 +1132,9 @@ const interpretMarketWindow = (
     return {
       window_sequence: sequence,
       window_interpretation_title: sequence === 'BAD_EASING' ? '风险缓和中' : '风险防守',
-      window_evidence_level: 'HIGH',
-      window_action_hint: '风险约束',
-      window_interpretation_desc: 'record1历史复盘支持风险识别；结合短周期判断风险延续或缓和。',
+      window_evidence_level: 'MEDIUM',
+      window_action_hint: '关注下探风险',
+      window_interpretation_desc: 'Record1 坏窗口在历史样本中五日平均下探较深，风险差异随时期变化。',
     };
   }
   if (recordType === 'record2' && mainSignal === 'GOOD_ALLOW') {
@@ -1161,7 +1161,7 @@ const interpretMarketWindow = (
       window_interpretation_title: sequence === 'GOOD_CONFIRMED' ? '偏强观察' : '偏强降温',
       window_evidence_level: 'MEDIUM',
       window_action_hint: '策略独立判断',
-      window_interpretation_desc: 'record1 GOOD存在正向区分但跨期不稳定，不作为独立买入开关。',
+      window_interpretation_desc: 'Record1 偏强描述报警池结构。历史复盘中，其后五日平均收益未稳定超过中性窗口。',
     };
   }
   if (sequence === 'NEUTRAL_REPAIR') {
@@ -1207,7 +1207,7 @@ const applyMarketWindowSnapshot = (rows: any[], recordType: 'record1' | 'record2
         trail_data_complete: false,
         short_data_complete: false,
         window_detector_version: 'M_WINDOW_CAL20_V1',
-        window_interpretation_version: 'M_WINDOW_INTERPRETATION_V2_20260806',
+        window_interpretation_version: 'M_WINDOW_INTERPRETATION_V3_20261203',
         window_source_snapshot: 'PIT_SNAPSHOT_MISSING',
         window_snapshot_scope: 'NONE',
         window_snapshot_captured_at: null,
@@ -1257,7 +1257,7 @@ const applyMarketWindowSnapshot = (rows: any[], recordType: 'record1' | 'record2
       short_low_pos_pct: round2(snapshot.cal5_low_pos_pct),
       short_avg_me_hotish60: snapshot.cal5_avg_me_hotish60 === null ? null : round2(snapshot.cal5_avg_me_hotish60),
       window_detector_version: snapshot.detector_version,
-      window_interpretation_version: 'M_WINDOW_INTERPRETATION_V2_20260806',
+      window_interpretation_version: 'M_WINDOW_INTERPRETATION_V3_20261203',
       window_source_snapshot: snapshot.source_snapshot,
       window_snapshot_scope: snapshot.evidence_scope,
       window_snapshot_captured_at: snapshot.captured_at,
