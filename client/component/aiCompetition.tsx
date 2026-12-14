@@ -35,6 +35,28 @@ const SelectionFacts = ({ candidate }: { candidate: {
   </>;
 };
 
+const matureHistorySources: Record<string, string> = {
+  OBSERVED: '当日日结留存', RECONSTRUCTED: '历史重建', RECORDED_LEDGER: '旧流水', UNKNOWN: '来源未知',
+};
+
+const MatureHistoryDetail = ({ history }: { history?: {
+  sampleCount: number; decisionDays: number; firstDecisionDate: string | null; lastDecisionDate: string | null;
+  sources: Record<string, number>;
+} }) => {
+  const label = '选股日前成熟历史';
+  if (!history) return <p className="ai-sub">{label} · 暂不可用</p>;
+  if (!history.sampleCount) return <p className="ai-sub">{label} · 当时无成熟样本</p>;
+  const dates = history.firstDecisionDate === history.lastDecisionDate
+    ? history.firstDecisionDate : `${history.firstDecisionDate} 至 ${history.lastDecisionDate}`;
+  const sources = Object.entries(history.sources)
+    .map(([source, count]) => `${matureHistorySources[source] || '来源未知'} ${count} 笔`).join('、');
+  return (
+    <p className="ai-sub">
+      <strong>{label}</strong> · {history.sampleCount} 笔 · 选股日期 {dates}（{history.decisionDays} 日） · 来源 {sources}
+    </p>
+  );
+};
+
 const SourceBadges = ({ stock, date }: { stock?: { members: Parameters<typeof selectionSources>[0] }; date?: string }) => {
   const { qualityTeams, hasFacai, otherTeams } = selectionSources(stock?.members || [], date);
   return (
@@ -169,9 +191,10 @@ export default function AiCompetitionView(): JSX.Element {
               <div key={member.id} className="ai-consensus-member">
                 <strong>{member.label}</strong>
                 {member.candidates.map((r: any) => (
-                  <p key={r.id}>
-                    <SelectionFacts candidate={r} /> · ¥{format(r.decisionPrice)} · {labels[r[evalMode].status] || r[evalMode].status} <ReturnValue value={r[evalMode].netReturnPct ?? r[evalMode].markReturnPct} />
-                  </p>
+                  <div key={r.id}>
+                    <p><SelectionFacts candidate={r} /> · ¥{format(r.decisionPrice)} · {labels[r[evalMode].status] || r[evalMode].status} <ReturnValue value={r[evalMode].netReturnPct ?? r[evalMode].markReturnPct} /></p>
+                    <MatureHistoryDetail history={r.matureHistory} />
+                  </div>
                 ))}
               </div>
             ))}
@@ -182,6 +205,7 @@ export default function AiCompetitionView(): JSX.Element {
           <Table rowKey="id" size="small" loading={loading} columns={columns} dataSource={team.rows} scroll={{ x: 2090 }} pagination={{ defaultPageSize: 15, showSizeChanger: true, pageSizeOptions: ['15', '30', '60'], showTotal: n => `共${n}条候选` }} locale={{ emptyText: <Empty description="当前范围暂无候选" /> }} expandable={{ expandedRowRender: (r: any) => <div className="ai-detail">
             <p><strong>其他团队选择：</strong>{sharedMap.get(r.symbol)?.members.map((m: any) => `${m.label}：${m.candidates.map((c: any) => c.decisionDate).filter((d: string, i: number, a: string[]) => a.indexOf(d) === i).join('、')}`).join('；')}</p>
             <p><SelectionFacts candidate={r} /></p>
+            <MatureHistoryDetail history={r.matureHistory} />
             <p><strong>策略版本：</strong>{r.strategyVersion} · <strong>执行模型：</strong>{r.executionModel} · <strong>选股依据：</strong>{selectionValue(r.selectionReason)}</p>
             <p><strong>原策略假设：</strong>{r.own.reason}；入场 {r.own.entryDate || '—'} @ ¥{format(r.own.entryPrice)}，退出 {r.own.exitDate || '—'} @ ¥{format(r.own.exitPrice)}，历时 {r.own.calendarDays ?? '—'}自然日。</p>
             <p><strong>共同基准：</strong>{r.benchmark.reason}；入场 {r.benchmark.entryDate || '—'} @ ¥{format(r.benchmark.entryPrice)}，退出 {r.benchmark.exitDate || '—'} @ ¥{format(r.benchmark.exitPrice)}。</p>

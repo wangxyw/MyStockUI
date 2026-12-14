@@ -187,6 +187,91 @@ export function evaluate(candidate: Candidate, series: Bar[], marketDates: strin
   }
   return { ...base, holdDays: held, calendarDays: dateDays(last.date, first.date), markReturnPct: round(netReturn(entry, last.close)), reason: trigger ? 'H已触发，等待下一有效行情日收盘' : '截至行情日尚未退出（浮动收益不计胜率）' };
 }
+type CaptureSource = 'OBSERVED' | 'RECONSTRUCTED' | 'RECORDED_LEDGER' | 'UNKNOWN';
+type MatureHistory = {
+  sampleCount: number;
+  decisionDays: number;
+  firstDecisionDate: string | null;
+  lastDecisionDate: string | null;
+  sources: Partial<Record<CaptureSource, number>>;
+};
+type HistoryObservation = { decisionDate: string; availableDate: string; source: CaptureSource };
+type EvaluatedCandidate = Candidate & { own: Outcome };
+
+const emptyMatureHistory: MatureHistory = {
+  sampleCount: 0, decisionDays: 0, firstDecisionDate: null, lastDecisionDate: null, sources: {},
+};
+
+function matureHistoryKey(candidate: Candidate): string | null {
+  if (!candidate.strategyVersion || candidate.strategyVersion === '未记录版本' || !candidate.ruleId || !candidate.recordType) return null;
+  return JSON.stringify([candidate.recordType, candidate.strategyVersion, candidate.ruleId]);
+}
+
+// Use the same stock-session clock as the original strategy, including the extra session after H where required.
+function fullHorizonDate(candidate: Candidate, series: Bar[], marketDates: string[]): string | undefined {
+  const horizon = candidate.horizon;
+  if (horizon === null || !Number.isInteger(horizon) || horizon <= 0) return undefined;
+  const entryDate = marketDates.find(date => date > candidate.decisionDate);
+  const entryIndex = series.findIndex(bar => bar.date === entryDate);
+  if (entryIndex < 0) return undefined;
+  return series[entryIndex + horizon + (candidate.team === 'Deepseek' ? 0 : 1)]?.date;
+}
+
+function matureHistoryAtSelection(
+  rows: EvaluatedCandidate[], teamCandidates: Candidate[], bars: Record<string, Bar[]>, marketDates: string[], asOf: string,
+): Map<string, MatureHistory> {
+  const groups = new Map<string, { targets: EvaluatedCandidate[]; history: HistoryObservation[] }>();
+  for (const row of rows) {
+    const key = matureHistoryKey(row);
+    if (key === null) continue;
+    let group = groups.get(key);
+    if (!group) { group = { targets: [], history: [] }; groups.set(key, group); }
+    group.targets.push(row);
+  }
+
+  const currentOutcomes = new Map(rows.map(row => [row.id, row.own]));
+  for (const candidate of teamCandidates) {
+    const key = matureHistoryKey(candidate);
+    const group = key === null ? undefined : groups.get(key);
+    if (!group || candidate.decisionDate >= asOf) continue;
+    const series = bars[candidate.symbol] || [];
+    const maturityDate = fullHorizonDate(candidate, series, marketDates);
+    if (!maturityDate || maturityDate >= asOf) continue;
+    const own = currentOutcomes.get(candidate.id) ?? evaluate(candidate, series, marketDates, asOf, 'own');
+    if (!['TP', 'SL', 'TIME'].includes(own.status) || !Number.isFinite(own.netReturnPct) || !own.exitDate) continue;
+    const scope = candidate.captureScope;
+    const source = scope === 'OBSERVED' || scope === 'RECONSTRUCTED' || scope === 'RECORDED_LEDGER' ? scope : 'UNKNOWN';
+    group.history.push({
+      decisionDate: candidate.decisionDate,
+      availableDate: maturityDate > own.exitDate ? maturityDate : own.exitDate,
+      source,
+    });
+  }
+
+  const byCandidate = new Map<string, MatureHistory>();
+  for (const { targets, history } of groups.values()) {
+    targets.sort((a, b) => a.decisionDate.localeCompare(b.decisionDate));
+    history.sort((a, b) => a.availableDate.localeCompare(b.availableDate));
+    const decisionDates = new Set<string>();
+    const sources: MatureHistory['sources'] = {};
+    let firstDecisionDate: string | null = null;
+    let lastDecisionDate: string | null = null;
+    let count = 0;
+    for (const target of targets) {
+      while (count < history.length && history[count].availableDate < target.decisionDate) {
+        const { decisionDate, source } = history[count++];
+        decisionDates.add(decisionDate);
+        sources[source] = (sources[source] || 0) + 1;
+        if (!firstDecisionDate || decisionDate < firstDecisionDate) firstDecisionDate = decisionDate;
+        if (!lastDecisionDate || decisionDate > lastDecisionDate) lastDecisionDate = decisionDate;
+      }
+      byCandidate.set(target.id, { sampleCount: count, decisionDays: decisionDates.size,
+        firstDecisionDate, lastDecisionDate, sources: { ...sources } });
+    }
+  }
+  return byCandidate;
+}
+
 export function periodStart(asOf: string, period: string): string {
   if (period === 'day') return asOf;
   if (period === 'month') return `${asOf.slice(0, 7)}-01`;
@@ -320,7 +405,13 @@ export function buildDashboard(teams: TeamData[], bars: Record<string, Bar[]>, m
     });
     const ruleHistory = new Map<string, any>();
     [...new Set(rows.map(r => `${r.strategyVersion}|${r.ruleId}`))].forEach(key => ruleHistory.set(key, aggregateOutcomes(rows.filter(r => `${r.strategyVersion}|${r.ruleId}` === key), 'own')));
-    rows.forEach(r => { Object.assign(r, { ruleHistory: ruleHistory.get(`${r.strategyVersion}|${r.ruleId}`) }); });
+    const matureHistory = matureHistoryAtSelection(rows, team.candidates, bars, marketDates, asOf);
+    rows.forEach(r => {
+      Object.assign(r, {
+        ruleHistory: ruleHistory.get(`${r.strategyVersion}|${r.ruleId}`),
+        matureHistory: matureHistory.get(r.id) ?? emptyMatureHistory,
+      });
+    });
     const cohort = rows.filter(r => r.decisionDate >= cohortStart && r.decisionDate <= cohortEnd);
     return { id: team.id, label: team.label, latestDate: team.latestDate, warnings: team.warnings, allCount: rows.length, hiddenOlder: rows.filter(r => !r.visible).length,
       candidates: rows.sort((a, b) => b.decisionDate.localeCompare(a.decisionDate) || a.rank - b.rank || a.symbol.localeCompare(b.symbol)), own: aggregateOutcomes(cohort, 'own'), benchmark: aggregateOutcomes(cohort, 'benchmark') };
