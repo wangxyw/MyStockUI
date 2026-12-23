@@ -1,3 +1,4 @@
+import CalScenarioPanel from './CalScenarioPanel';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { Button, DatePicker, Select, Space, Card, Row, Col, Spin, message, Statistic, Divider, Tag, Alert } from 'antd';
 import { FireOutlined, LineChartOutlined, ReloadOutlined, RobotOutlined } from '@ant-design/icons';
@@ -1193,6 +1194,7 @@ const SimpleAlarmTrend: React.FC = () => {
               {marketAnomaly?.rows.some(item => item.evidence_scope === 'RECONSTRUCTED') && <span> 含历史重建。</span>}
               {mDataErrors.market && <span style={{ color: '#a61d24' }}> {mDataErrors.market}</span>}
             </div>
+            <CalScenarioPanel pinned={!!mPinnedDate} date={mActiveDate} r1={mTempR1} r2={mTempR2} />
             <div style={{ marginBottom: 12, fontSize: 14, color: '#595959' }}>
               <strong>报警池M与策略窗口</strong>：以下分别描述Record1、Record2选股样本，不等同于全市场冷热。
               未来走势研究尚未验证出稳定的新增提前预警，当前状态不作为未来涨跌概率。
