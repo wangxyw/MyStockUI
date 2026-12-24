@@ -70,6 +70,81 @@ const SourceBadges = ({ stock, date }: { stock?: { members: Parameters<typeof se
   );
 };
 
+const yuan = (value: number | null) => value == null ? '未知' :
+  '¥' + value.toLocaleString('zh-CN', {minimumFractionDigits:2, maximumFractionDigits:2});
+
+export function executionText(r: any) {
+  if (r.captureScope === 'SHADOW_ONLY' || r.status === 'SHADOW_ONLY') return '仅观察 · 不参与交易';
+  const a = r.actual;
+  if (a.buyDate) return (a.sellDate ? '已买入并平仓' : '已买入') + ' · ' + a.buyDate +
+    (a.buyPrice != null ? ' @ ' + yuan(a.buyPrice) : '') + (a.shares ? ' × ' + a.shares + ' 股' : '');
+  if (r.status === 'NOT_ARMED_WINDOW') {
+    const window = r.reason === 'WINDOW_BAD_GUARD' || r.marketWindow === 'BAD_GUARD' ? '坏窗口防守' :
+      r.reason === 'WINDOW_NEUTRAL_WAIT' || r.marketWindow === 'NEUTRAL_WAIT' ? '中性等待' : '窗口未开';
+    return '未挂单 · ' + window;
+  }
+  if (['ARMED','PLACED','PENDING'].includes(r.status)) return '已挂单 · 待核成交';
+  if (r.status === 'FILLED') return '订单标记成交 · 缺买入流水';
+  if (r.status === 'EXPIRED_NO_PRICE') return '已过期 · 无行情';
+  if (r.status === 'EXPIRED_UNFILLED') return '已过期 · 未成交';
+  if (r.status?.startsWith('CANCELED')) return '已撤单 · ' + (r.reason || '原因未知');
+  if (r.status?.startsWith('NOT_ARMED_')) return '未挂单 · ' + (reasons[r.status] || r.reason || '原因未知');
+  return r.status === 'QUALIFIED' ? '符合条件 · 后续执行未知' : '执行未知';
+}
+
+function DailyDecisions({ data }: {data:any}) {
+  const [selected,setSelected] = useState('');
+  const days = Array.from(new Set<string>(data.teams.flatMap((t:any) => (t.daily || []).map((v:any)=>v.date)))).sort().reverse();
+  const date = days.includes(selected) ? selected : days[0];
+  if (!date) return null;
+  const teams = data.teams.map((team:any) => {
+    const account = team.daily?.find((v:any)=>v.date===date);
+    const list = team.candidates.filter((v:any)=>v.decisionDate===date)
+      .sort((a:any,b:any)=>(a.rank || Infinity)-(b.rank || Infinity));
+    const trades = list.filter((v:any)=>v.actual.buyDate);
+    const amount = trades.some((v:any)=>v.actual.amount==null) ? null :
+      trades.reduce((sum:number,v:any)=>sum+v.actual.amount,0);
+    const counts = new Map<string,number>();
+    for (const row of list) {
+      if (row.actual.buyDate) continue;
+      const reason=executionText(row);
+      counts.set(reason,(counts.get(reason)||0)+1);
+    }
+    return {...team,account,list,trades,amount,counts};
+  });
+  return <section className="ai-section">
+    <div className="ai-section-title" style={{flexWrap:'wrap'}}>
+      <div style={{flex:1,minWidth:260}}><h2>每日选股决策与资金使用</h2>
+        <p>选股日收盘、分配新单前的账户估算 · 成交跟踪至 {data.meta.asOf}</p></div>
+      <Space wrap>
+        <Button disabled={days.indexOf(date)===days.length-1} onClick={()=>setSelected(days[days.indexOf(date)+1])}>前一日</Button>
+        <Select aria-label="选股决策日期" showSearch value={date} onChange={setSelected} style={{width:165}}
+          options={days.map(d=>({label:d,value:d}))}/>
+        <Button disabled={date===days[0]} onClick={()=>setSelected(days[days.indexOf(date)-1])}>后一日</Button>
+      </Space>
+    </div>
+    <Table size="small" rowKey="id" pagination={false} dataSource={teams} scroll={{x:1040}}
+      columns={[
+        {title:'团队',width:185,render:(_,t:any)=><strong style={{color:({Codex:'#2563eb',Deepseek:'#a65d10',Kimi:'#0f766e'} as Record<string,string>)[t.id]}}>{t.label}</strong>},
+        {title:'可用资金',width:172,render:(_,t:any)=><Tooltip title={'账面现金 '+yuan(t.account?.cash)+' · 旧单预留 '+yuan(t.account?.reserved)}><strong>{yuan(t.account?.available)}</strong></Tooltip>},
+        {title:'剩余仓位',width:130,render:(_,t:any)=><><strong>{t.account?.slots==null?'未知':t.account.slots+' / '+t.account.cap}</strong><div className="ai-sub">持有 {t.account?.held??'未知'} · 旧单 {t.account?.carried??'未知'}</div></>},
+        {title:'候选',width:100,render:(_,t:any)=>t.list.length||t.account?.covered?t.list.length:'未知'},
+        {title:'实际买入 / 金额',width:180,render:(_,t:any)=>t.list.length||t.account?.covered?<>{t.trades.length} 笔<div className="ai-sub">{yuan(t.amount)}</div></>:'未知'},
+        {title:'未买入与待核原因',render:(_,t:any)=>t.counts.size?Array.from(t.counts as Map<string,number>).map(([text,n])=><div key={text}>{text} × {n}</div>):t.list.length?'已全部买入':t.account?.covered?'当日无候选':'无候选覆盖记录'}
+      ]}
+      expandable={{columnWidth:40,rowExpandable:(t:any)=>!!t.list.length,expandedRowRender:(t:any)=>
+        <Table size="small" rowKey="id" pagination={false} dataSource={t.list} columns={[
+          {title:'同队顺位',width:125,render:(_,r:any)=>r.rank>0?<Tooltip title={'原始优先级 '+r.rank}>{1+t.list.filter((v:any)=>v.rank>0&&v.rank<r.rank).length}{t.list.filter((v:any)=>v.rank===r.rank).length>1?'（并列）':''}</Tooltip>:'未知'},
+          {title:'股票',render:(_,r:any)=><>{r.name} · {r.symbol}</>},
+          {title:'选股规则',dataIndex:'ruleId'},
+          {title:'条件限价',render:(_,r:any)=>yuan(r.limitPrice)},
+          {title:'实际执行 / 原因',render:(_,r:any)=><Tooltip title={r.reason||'无原始说明'}><span>{executionText(r)}</span></Tooltip>},
+          {title:'候选来源',render:(_,r:any)=>r.captureScope==='SHADOW_ONLY'?'仅观察':r.captureScope==='OBSERVED'?'当日快照':r.captureScope==='RECONSTRUCTED'?'历史重建':'订单记录'}
+        ]}/>}}/>
+    <p className="ai-note">展开团队查看顺位。按同日已记录候选的原始优先级升序排列，同值并列。可用资金和仓位按当日权益扣除未结旧单估算，非逐单余额。实际买入按选股日归属，金额不含费用。旧流水可能缺候选，独立于下方筛选。</p>
+  </section>;
+}
+
 export default function AiCompetitionView(): JSX.Element {
   const [data, setData] = useState<any>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const [scope, setScope] = useState('competition'), [period, setPeriod] = useState('month'), [periodDate, setPeriodDate] = useState('');
@@ -111,7 +186,7 @@ export default function AiCompetitionView(): JSX.Element {
     { title: '执行策略 · TP / SL / H', key: 'terms', width: 180, render: (_: any, r: any) => <><strong>{selectionValue(r.ruleId)}</strong><div>TP {format(r.tp, 0)}% / SL {format(r.sl, 0)}%</div><div className="ai-sub">H {r.horizon ?? '—'}个股交易日 · 限价 ¥{format(r.limitPrice)}</div></> },
     { title: '原策略候选假设', key: 'own', width: 190, render: (_: any, r: any) => <OutcomeCell result={r.own} /> },
     { title: '共同基准 · TP15/SL8/H60', key: 'benchmark', width: 200, render: (_: any, r: any) => <OutcomeCell result={r.benchmark} /> },
-    { title: '实际操盘 / 未执行原因', key: 'actual', width: 175, render: (_: any, r: any) => <><Tag color={r.actual.status === 'NOT_BOUGHT' ? 'default' : 'purple'}>{r.actual.status === 'NOT_BOUGHT' ? '未买入' : r.actual.status === 'CLOSED' ? '实际已平仓' : '实际持仓'}</Tag>{r.actual.status === 'CLOSED' && <ReturnValue value={r.actual.returnPct} />}<div className="ai-sub">{reasons[r.status] || r.status}</div><Tooltip title={r.reason}><span className="ai-sub">{r.marketWindow === 'GOOD_ALLOW' ? '窗口允许' : r.marketWindow === 'NEUTRAL_WAIT' ? '中性等待' : r.marketWindow === 'BAD_GUARD' ? '坏窗口防守' : r.marketWindow}</span></Tooltip></> },
+    { title: '实际操盘 / 未执行原因', key: 'actual', width: 175, render: (_: any, r: any) => <><Tag color={r.actual.status === 'NOT_BOUGHT' ? 'default' : 'purple'}>{r.actual.status === 'NOT_BOUGHT' ? '无买入回执' : r.actual.status === 'CLOSED' ? '实际已平仓' : '实际持仓'}</Tag>{r.actual.status === 'CLOSED' && <ReturnValue value={r.actual.returnPct} />}<div className="ai-sub">{executionText(r)}</div><Tooltip title={r.reason}><span className="ai-sub">{r.marketWindow === 'GOOD_ALLOW' ? '窗口允许' : r.marketWindow === 'NEUTRAL_WAIT' ? '中性等待' : r.marketWindow === 'BAD_GUARD' ? '坏窗口防守' : r.marketWindow}</span></Tooltip></> },
     {
       title: '已完结假设盈利率',
       key: 'history',
@@ -175,6 +250,7 @@ export default function AiCompetitionView(): JSX.Element {
     </Space></div>
     {loading && !data ? <div className="ai-loading"><Spin size="large" tip="读取三队账本并评估候选…" /></div> : data && <>
       <div className="ai-team-summary">{data.teams.map((team: any, index: number) => <Card key={team.id} className={`ai-team-card ai-team-${index}`}><div className="ai-sub">{team.label}</div><div className="ai-big">{team.allCount}<span>已记录候选</span></div><div className="ai-sub">账本截至 {team.latestDate} · 归档 {team.hiddenOlder}条</div></Card>)}</div>
+      {data.meta.scope === 'competition' && <DailyDecisions data={data} />}
       <section className="ai-section"><div className="ai-section-title"><span className="ai-number">01</span><div><h2>候选股票跟踪</h2><p>候选计划、假设结果与实际操作分别展示。列表时效不影响历史统计。</p></div></div>
         <div className="ai-consensus-summary"><span>当前列表范围：</span>{[3, 2, 1].map(count => <Button key={count} type={sharedFilter === String(count) ? 'primary' : 'default'} onClick={() => setSharedFilter(sharedFilter === String(count) ? 'all' : String(count))}>{count === 1 ? '仅1队' : `${count}队曾选`} {shared.filter(stock => stock.teamCount === count).length}只</Button>)}</div>
         <Space wrap className="ai-filters"><Input.Search aria-label="搜索候选股票" placeholder="代码、名称、行业、策略" value={search} onChange={e => setSearch(e.target.value)} style={{ width: 260 }} allowClear />
@@ -210,7 +286,7 @@ export default function AiCompetitionView(): JSX.Element {
             <p><strong>原策略假设：</strong>{r.own.reason}；入场 {r.own.entryDate || '—'} @ ¥{format(r.own.entryPrice)}，退出 {r.own.exitDate || '—'} @ ¥{format(r.own.exitPrice)}，历时 {r.own.calendarDays ?? '—'}自然日。</p>
             <p><strong>共同基准：</strong>{r.benchmark.reason}；入场 {r.benchmark.entryDate || '—'} @ ¥{format(r.benchmark.entryPrice)}，退出 {r.benchmark.exitDate || '—'} @ ¥{format(r.benchmark.exitPrice)}。</p>
             <p><strong>数据来源：</strong>{r.captureScope} · 捕获时间 {r.capturedAt || '旧账本未记录'} · 选股距今 {r.ageDays}天 · 行业 {r.industryScope}。<strong>原始未执行原因：</strong>{r.reason}</p>
-            {r.factors && <p><strong>冻结选股因子：</strong>T_max={r.factors.t_max || '—'} · T_avg={r.factors.t_avg || '—'} · C_gap={r.factors.c_gap || '—'} · 紧凑筹码={r.factors.compact_chip} · 家族历史N={r.factors.family_history_n} · 排序={r.rank}</p>}
+            {r.factors && <p><strong>冻结选股因子：</strong>T_max={r.factors.t_max || '—'} · T_avg={r.factors.t_avg || '—'} · C_gap={r.factors.c_gap || '—'} · 紧凑筹码={r.factors.compact_chip} · 家族历史N={r.factors.family_history_n} · 原始优先级={r.rank || '未知'}</p>}
           </div> }} />
         </Tabs.TabPane>)}</Tabs>
       </section>

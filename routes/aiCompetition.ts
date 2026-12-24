@@ -312,7 +312,7 @@ export function rankRows(rows: any[], value: string) {
   let prior: number | null = null, rank = 0;
   return sorted.map((r, index) => { const v = r[value]; if (v === null || v === undefined) return { ...r, rank: null }; if (prior === null || Math.abs(v - prior) > .00001) rank = index + 1; prior = v; return { ...r, rank }; });
 }
-interface TeamData { id: string; label: string; candidates: Candidate[]; equity: Row[]; trades: Row[]; state: any; latestDate: string; warnings: string[] }
+interface TeamData { events?: Row[]; coverage?: string[]; id: string; label: string; candidates: Candidate[]; equity: Row[]; trades: Row[]; state: any; latestDate: string; warnings: string[] }
 const FILE_NAMES = ['condition_orders.csv', 'condition_orders_user_view.csv', 'equity_curve.csv', 'trades.csv', 'portfolio_state.json'];
 export function readTeams(root: string): TeamData[] {
   if (!fs.existsSync(root)) throw new CompetitionDataError('DATA_ROOT_MISSING', '服务器未部署竞赛候选数据目录；请同步完整团队数据并配置 AI_SIMULATION_ROOT');
@@ -348,23 +348,68 @@ export function readTeams(root: string): TeamData[] {
     if (new Set(equity.map(r => r.trade_date)).size !== equity.length || positive(state.initial_capital) === null || finite(state.cash) === null || finite(lastEquity.cash) === null || Math.abs(Number(state.cash) - Number(lastEquity.cash)) > .02 || Number(lastEquity.positions) !== (state.positions || []).length) throw new Error(`${def.label} 账户与权益尚未对齐`);
     if (state.last_trade_date && state.last_trade_date !== latestDate) throw new Error(`${def.label} 账户与权益日期尚未对齐`);
     if (before !== stamp() || fs.existsSync(path.join(dir, '.paper_trading_transaction.json'))) throw new Error(`${def.label} 数据正在更新，请稍后刷新`);
+    let coverage: string[] = [];
     if (fs.existsSync(summaryPath)) {
       const summary = readCsv(summaryPath, REQUIRED_COLUMNS.summary, `${def.label} selection_candidate_daily_summary.csv`);
+      coverage = summary.map(r => r.decision_date);
       if (new Set(summary.map(r => r.decision_date)).size !== summary.length || summary.map(r => r.decision_date).sort().pop() !== latestDate || summary.some(r => !validDate(r.decision_date) || finite(r.candidate_count) !== selections.filter(s => s.decision_date === r.decision_date).length)) throw new Error(`${def.label} 候选覆盖表尚未对齐最新账本`);
     }
     if (candidates.some(c => c.decisionDate > latestDate)) throw new Error(`${def.label} 候选与权益日期尚未对齐`);
     const warnings: string[] = [];
     if (def.id === 'Deepseek' && candidates.some(c => c.captureScope === 'RECORDED_LEDGER')) warnings.push('早期候选来自旧流水；2026-10-12起新日结另存完整门控前观察快照，不追认历史缺失项。');
     if (candidates.some(c => c.captureScope === 'RECORDED_LEDGER')) warnings.push('旧账本未记录候选捕获时刻；报警日/行业缺失项按当前源查询，并标注来源。');
-    return { ...def, candidates, equity, trades, state, latestDate, warnings };
+    return { ...def, candidates, equity, trades, state, latestDate, warnings, events: orders, coverage };
   });
 }
+// Verified against the three frozen daily runners. Do not inherit a cap across versions.
+const capacityByVersion: Record<string, number> = {
+  'Codex/CHANGHONG_2026_07_V1': 5,
+  'Deepseek/DS_CHIP_GATE_V1': 5,
+  'Kimi/AW_QUALITY_GOOD_ADAPT90_5POS_V1': 5,
+};
+
+export function decisionDays(team: TeamData, candidates: Candidate[], asOf: string) {
+  const accounts = new Map(team.equity.map(e => [e.trade_date, e]));
+  const dates = new Set([...accounts.keys(), ...candidates.map(c => c.decisionDate), ...(team.coverage || [])]);
+  const byDay = new Map<string, Candidate[]>();
+  for (const c of candidates) {
+    const list = byDay.get(c.decisionDate) || [];
+    list.push(c);
+    byDay.set(c.decisionDate, list);
+  }
+  // Immediately before allocating today's orders, only older unresolved orders can reserve capital.
+  const active = new Map<string, Row>();
+  const events = [...(team.events || [])].sort((a,b) => a.event_date.localeCompare(b.event_date) || statusRank(a.status)-statusRank(b.status));
+  let cursor = 0;
+  return [...dates].filter(d => validDate(d) && d <= asOf).sort().map(date => {
+    while (cursor < events.length && events[cursor].event_date <= date) {
+      const e = events[cursor++];
+      if (['ARMED','PENDING','PLACED'].includes(e.status)) active.set(e.order_id, e);
+      else if (statusRank(e.status) >= 30) active.delete(e.order_id);
+    }
+    const e = accounts.get(date);
+    const rows = byDay.get(date) || [];
+    const versions = new Set(rows.map(r => r.strategyVersion));
+    if (e?.strategy_version) versions.add(e.strategy_version);
+    const cap = versions.size === 1 ? capacityByVersion[team.id+'/'+[...versions][0]] ?? null : null;
+    const carry = [...active.values()].filter(o => o.decision_date < date);
+    const costs = carry.map(o => positive(o.estimated_cost));
+    const reserved = costs.includes(null) ? null : costs.reduce<number>((sum,v) => sum + Number(v), 0);
+    const cash = finite(e?.cash), held = finite(e?.positions);
+    const available = cash !== null && reserved !== null && cash >= reserved ? round(cash-reserved) : null;
+    const slots = held !== null && Number.isInteger(held) && held >= 0 && cap !== null && held+carry.length <= cap ? cap-held-carry.length : null;
+    return { date, cash, available, slots, held, cap, reserved, carried:carry.length, covered:team.coverage?.includes(date) || false };
+  }).filter(d => d.date >= COMPETITION_START);
+}
+
 export const candidateActual = (candidate: Candidate, trades: Row[], asOf: string, expectedEntryDate: string | undefined) => {
-  const relevant = trades.filter(t => t.trade_date <= asOf && (t.order_id ? t.order_id === candidate.orderId : t.source_key === candidate.sourceKey && t.symbol === candidate.symbol));
-  const buy = relevant.find(t => t.action === 'BUY' && (t.order_id ? t.order_id === candidate.orderId : t.trade_date === expectedEntryDate));
+  const observationOnly = candidate.captureScope === 'SHADOW_ONLY' || candidate.status === 'SHADOW_ONLY' || candidate.orderId?.startsWith('CANDIDATE:');
+  const relevant = observationOnly ? [] : trades.filter(t => t.trade_date <= asOf && t.symbol === candidate.symbol &&
+    (t.order_id ? t.order_id === candidate.orderId : !!candidate.sourceKey && t.source_key === candidate.sourceKey));
+  const buy = relevant.find(t => t.action === 'BUY' && t.trade_date > candidate.decisionDate && (t.order_id ? t.order_id === candidate.orderId : t.trade_date === expectedEntryDate));
   if (!buy) return { status: 'NOT_BOUGHT', returnPct: null, pnl: null, buyDate: null, sellDate: null, reason: candidate.reason };
   const sell = relevant.find(t => t.action === 'SELL' && t.trade_date > buy.trade_date && (!t.buy_date || t.buy_date === buy.trade_date));
-  return { status: sell ? 'CLOSED' : 'OPEN', returnPct: sell && positive(buy.amount) !== null && finite(sell.pnl) !== null ? round(Number(sell.pnl) / (Number(buy.amount) + (finite(buy.fee) || 0)) * 100) : null, pnl: sell ? finite(sell.pnl) : null, buyDate: buy.trade_date, sellDate: sell?.trade_date || null, reason: sell?.reason || '实际持仓未退出' };
+  return { buyPrice: positive(buy.price), shares: positive(buy.shares), amount: positive(buy.amount), status: sell ? 'CLOSED' : 'OPEN', returnPct: sell && positive(buy.amount) !== null && finite(sell.pnl) !== null ? round(Number(sell.pnl) / (Number(buy.amount) + (finite(buy.fee) || 0)) * 100) : null, pnl: sell ? finite(sell.pnl) : null, buyDate: buy.trade_date, sellDate: sell?.trade_date || null, reason: sell?.reason || '实际持仓未退出' };
 };
 export function buildDashboard(teams: TeamData[], bars: Record<string, Bar[]>, marketDates: string[], industries: Record<string, string>, alerts: any[], options: any, policy: any) {
   const availableDate = marketDates[marketDates.length - 1];
@@ -386,8 +431,21 @@ export function buildDashboard(teams: TeamData[], bars: Record<string, Bar[]>, m
   const alertMap = new Map(alerts.map(r => [`${r.record_type}:${r.id}`, r]));
   const evaluated = teams.map(team => {
     const selected = team.candidates.filter(c => c.decisionDate <= asOf && (scope === 'competition' ? c.decisionDate >= COMPETITION_START : c.decisionDate < COMPETITION_START));
+    const daily = scope === 'competition' ? decisionDays(team, selected, asOf) : [];
+    const history = new Map<string, Row>();
+    for (const e of team.events || []) {
+      if (!validDate(e.event_date) || e.event_date > asOf) continue;
+      const prev = history.get(e.order_id);
+      if (!prev || prev.event_date < e.event_date || (prev.event_date === e.event_date && statusRank(prev.status) <= statusRank(e.status))) history.set(e.order_id,e);
+    }
     const rows = selected.map(original => {
-      const c = { ...original }; const series = bars[c.symbol] || [], prices = series.filter(b => b.date <= asOf);
+      const c = { ...original };
+      if (team.events && !c.orderId.startsWith('CANDIDATE:')) {
+        const event = history.get(c.orderId);
+        c.status = event?.status || 'HISTORICAL_EXECUTION_UNKNOWN';
+        c.reason = event?.reason || '';
+      }
+      const series = bars[c.symbol] || [], prices = series.filter(b => b.date <= asOf);
       const sourceAlert: any = alertMap.get(`${c.recordType}:${c.alertId}`);
       // An alert ID may be reused after rebuilding source tables. Never attach a future or unrelated alert.
       if (!c.alertDate && sourceAlert?.symbol === c.symbol && validDate(sourceAlert.alert_date) && sourceAlert.alert_date <= c.decisionDate) {
@@ -413,7 +471,7 @@ export function buildDashboard(teams: TeamData[], bars: Record<string, Bar[]>, m
       });
     });
     const cohort = rows.filter(r => r.decisionDate >= cohortStart && r.decisionDate <= cohortEnd);
-    return { id: team.id, label: team.label, latestDate: team.latestDate, warnings: team.warnings, allCount: rows.length, hiddenOlder: rows.filter(r => !r.visible).length,
+    return { daily, id: team.id, label: team.label, latestDate: team.latestDate, warnings: team.warnings, allCount: rows.length, hiddenOlder: rows.filter(r => !r.visible).length,
       candidates: rows.sort((a, b) => b.decisionDate.localeCompare(a.decisionDate) || a.rank - b.rank || a.symbol.localeCompare(b.symbol)), own: aggregateOutcomes(cohort, 'own'), benchmark: aggregateOutcomes(cohort, 'benchmark') };
   });
   const commonAccountDate = teams.map(t => t.latestDate < cohortEnd ? t.latestDate : cohortEnd).sort()[0];
