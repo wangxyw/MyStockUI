@@ -6,6 +6,14 @@ const pct = (x: number) => (x * 100).toFixed(1) + '%';
 const signal = (x: number) => x ? '第' + Math.abs(x) + '日转' + (x > 0 ? '强' : '弱') : '维持';
 const colors = ['#b54738', '#64748b', '#137565'];
 
+// This point estimate is independent of the transition paths and their interval.
+export function estimateRecord1Volume(h: ReturnType<typeof history>, i: number, simulated: number) {
+  const recent = h.slice(i - 4, i + 1);
+  if (recent.length !== 5 || recent.some(row => !row.valid || row.scope !== h[i].scope)) return simulated;
+  const fiveDays = recent.reduce((n, row) => n + row.u[0], 0);
+  return 0.5 * simulated + 0.25 * fiveDays + 0.25 * 5 * h[i].u[0];
+}
+
 function Pool({ rows, date, id }: { rows: MTempItem[], date: string, id: number }) {
   const h = useMemo(() => history(rows), [rows]);
   const i = h.findIndex(x => x.date === date);
@@ -33,13 +41,21 @@ function Pool({ rows, date, id }: { rows: MTempItem[], date: string, id: number 
           <div style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:4}}>
             {counts.map((c,k)=><span key={k} style={{color:colors[k]}}>{['转强','维持','转弱'][k]} <b>{pct(c/2000)}</b></span>)}
           </div>
-          <div style={{marginTop:6}}>预计新增均值 <b>{Math.round(m.volume)}</b> 条 · 中间 80% 为 {m.low}–{m.high} 条</div>
+          {id === 1 ? (
+            <div style={{marginTop:6}}>5 日预计新增 <b>{Math.round(estimateRecord1Volume(h, i, m.volume))}</b> 条 · 独立估计，不参与换档推演</div>
+          ) : (
+            <div style={{marginTop:6}}>预计新增均值 <b>{Math.round(m.volume)}</b> 条 · 中间 80% 为 {m.low}–{m.high} 条</div>
+          )}
           <details style={{marginTop:4}}>
             <summary style={{cursor:'pointer',color:'#24599a'}}>每日首次转换与新增构成 · {result.used} 个历史片段</summary>
             <table style={{width:'100%',textAlign:'right',fontVariantNumeric:'tabular-nums'}}>
               <thead><tr>{['推演日','累计到期','首次转强','首次转弱'].map(t=><th key={t} style={{textAlign:'right'}}>{t}</th>)}</tr></thead>
               <tbody>{result.expiry.map((n,k)=><tr key={k}><td>第 {k+1} 日</td><td>{n}</td><td>{pct(m.freq[6+k]/2000)}</td><td>{pct(m.freq[4-k]/2000)}</td></tr>)}</tbody>
             </table>
+            {id === 1 && <div style={{marginTop:6}}>
+              换档模拟采用原样本路径，新增均值 {Math.round(m.volume)} 条，中间 80% 为 {m.low}–{m.high} 条。
+              独立估计按模拟均值 50%、近 5 日总量 25%、当日量折算 5 日 25% 加权。
+            </div>}
             <div>模拟新增中 {m.shares.map((v,k)=>['低位','负面','报扩'][k]+' '+(v===null?'未知':pct(v))).join(' · ')}</div>
             <div>共 {result.available} 个可用片段，抽取相近片段 2,000 次。占比为模拟频率，0% 或 100% 仍有不确定性。</div>
           </details>
