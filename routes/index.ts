@@ -1,7 +1,8 @@
-import { createFocusJourneyRouter } from './focusJourney';
+import { workdays as tradeDays } from './utils';
+import { createFocusJourneyRouter, journey } from './focusJourney';
 import request from 'axios';
 import { createCompetitionRouter } from './aiCompetition';
-import { createMarketPessimismRouter } from './marketPessimism';
+import { createMarketPessimismRouter, marketSnapshotCutoff } from './marketPessimism';
 import {
   chooseResults,
   daCalculate,
@@ -3724,7 +3725,11 @@ router.get('/trade_execution', async function (req, res, next) {
   const focusTable = recordType === 'record2' ? 'focus_stocks2' : 'focus_stocks';
   const tableAI = recordType === 'record2' ? 'focus_stocks2_ai' : 'focus_stocks_ai';
   const eIdx = recordType === 'record2' ? 1 : 0;
-  const today = new Date().toISOString().split('T')[0];
+  const cutoff = marketSnapshotCutoff();
+  const today = recordType === 'record1'
+    ? [...tradeDays].filter(day => day < cutoff).sort().pop()
+    : new Date().toISOString().split('T')[0];
+  if (!today) return res.status(503).json({ error: '缺少交易日历' });
   const tradeConfig = loadTradeStrategiesConfig();
 
   // 获取当前市场环境。策略匹配仍以报警日画像里的 M 标签为准。
@@ -3742,10 +3747,11 @@ router.get('/trade_execution', async function (req, res, next) {
       window_title: marketWindow?.window_title || null,
       window_desc: marketWindow?.window_desc || null,
       window_date: marketWindow?.datestr || null,
+      window_scope: marketWindow?.window_snapshot_scope || null,
       trail_signal_n: marketWindow?.trail_signal_n || null,
-      trail_negative_pct: marketWindow?.trail_negative_pct || null,
-      trail_low_pos_pct: marketWindow?.trail_low_pos_pct || null,
-      trail_m_expand_pct: marketWindow?.trail_m_expand_pct || null,
+      trail_negative_pct: marketWindow?.trail_negative_pct ?? null,
+      trail_low_pos_pct: marketWindow?.trail_low_pos_pct ?? null,
+      trail_m_expand_pct: marketWindow?.trail_m_expand_pct ?? null,
     };
     const { temp, alarm_dir } = marketEnv;
     if (temp === '热' && alarm_dir === '报扩') regime = 'hot_expand';
@@ -3814,7 +3820,7 @@ router.get('/trade_execution', async function (req, res, next) {
     }
     if (!rows || rows.length === 0) {
       return res.json({
-        market_env: { ...marketRaw, regime },
+        market_env: { ...marketRaw, regime, expected_date: today },
         candidates: [],
       });
     }
@@ -3826,7 +3832,7 @@ router.get('/trade_execution', async function (req, res, next) {
       .filter(Boolean)
       .sort()[0];
     const priceSql = `
-      SELECT symbol, datestr, finalprice
+      SELECT symbol, datestr, finalprice, pricechangepct, totaltradevalue
       FROM stock_day_common_data
       WHERE symbol IN (${symbols || "''"})
         AND datestr >= '${sqlEscape(minAlertDate || '2000-01-01')}'
@@ -3939,10 +3945,39 @@ router.get('/trade_execution', async function (req, res, next) {
         regime,
         marketWindowSeries
       );
-      const candidates = [...productionCandidates, ...pullbackCandidates];
+      const calendar = [...new Set<string>(tradeDays)].filter(d => d < cutoff).sort();
+      const quotes = new Map<string, any[]>();
+      for (const q of priceRows || []) {
+        if (!quotes.has(q.symbol)) quotes.set(q.symbol, []);
+        quotes.get(q.symbol)!.push({day: formatDbDate(q.datestr), price:q.finalprice,
+          change:q.pricechangepct, amount:q.totaltradevalue});
+      }
+      const refWindow = marketWindowSeries.find(w => w.datestr === referenceDate && w.window_snapshot_frozen);
+      // UI evidence only. Keep the selector and the original execution status unchanged.
+      const candidates = [...productionCandidates, ...pullbackCandidates].map((c: any) => {
+        const prices = priceMap[c.symbol] || [];
+        const basis = c.entry_window_basis_date;
+        const exact = marketWindowSeries.find(w => w.datestr === basis);
+        const close = prices.find(p => p.date === basis)?.price ?? null;
+        const tape = (quotes.get(c.symbol) || []).filter(q => q.day >= basis && q.day < cutoff);
+        const latest = tape[tape.length - 1];
+        const days = calendar.filter(d => d >= basis && d <= latest?.day);
+        const path = days.length && days[0] === basis && days[days.length-1] === latest?.day &&
+          new Set(tape.map(q=>q.day)).size === tape.length ? journey(days,0,[],false,tape,[]) : null;
+        return { ...c, review: {
+          basis_close: close,
+          basis_window: exact?.window_snapshot_frozen ? exact.window_signal : null,
+          comparable: path?.draw != null,
+          prior_touch: path?.points.slice(1,-1).some(p => p.stock != null &&
+            (p.stock >= c.tp_pct || p.stock <= c.sl_pct)) ?? false,
+          latest_close: latest?.amount > 0 && latest?.price > 0 ? Number(latest.price) : null,
+          latest_date: latest?.day ?? null,
+          observed: formatDbDate(c.post_alert_observe_date) || null,
+        }};
+      });
 
       res.json({
-        market_env: { ...marketRaw, regime },
+        market_env: { ...marketRaw, regime, expected_date: today, reference_date: referenceDate, reference_window: refWindow?.window_signal },
         candidates,
       });
     });

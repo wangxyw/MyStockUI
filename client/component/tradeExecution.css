@@ -1,0 +1,36 @@
+.te {width:100%;padding:10px 0;color:#434343;line-height:1.5;font-size:14px}
+.te h3 {margin:10px 0 4px;font-size:17px;font-weight:700}
+.te p {margin:3px 0;color:#666;font-size:13px}
+.te-line {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
+.te-stats {gap:8px 12px;margin-bottom:5px}
+.te-stats>div {padding:6px 12px;border:1px solid #d9d9d9;border-radius:8px;background:#fff;color:#666;font-size:13px}
+.te-stats strong {display:block;font-size:19px;line-height:1.4;color:#262626}
+.te-stats .te-context {flex:1 1 360px;background:none;border:0;padding:0}
+.te-context strong {font-size:16px}
+.te-context>div {margin-top:4px}
+.te-warn {display:inline;color:#ad5300;font-size:13px}
+.te-warn+.te-warn {margin-left:8px}
+.te-history>.te-line {margin-top:6px}
+.te-history input {font:inherit;padding:3px 9px;border-radius:5px;border:1px solid #b9c9df}
+.te-history .ant-btn-link {padding:0;font-size:16px;font-weight:700;color:#173354}
+.te-card {--edge:#bfbfbf;--fill:#fafafa;margin:8px 0;padding:10px 14px;background:var(--fill);border:1px solid var(--edge);border-left-width:5px;border-radius:8px;box-shadow:0 1px 3px #0000000f;content-visibility:auto;contain-intrinsic-size:auto 162px}
+.te-card[data-tone=blue] {--edge:#91caff;--fill:#f5faff}
+.te-card[data-tone=red] {--edge:#ff7875;--fill:#fff7f6}
+.te-card[data-tone=green] {--edge:#b7eb8f;--fill:#f6ffed}
+.te-card[data-tone=orange],.te-card[data-tone=gold] {--edge:#ffd591;--fill:#fffaf0}
+.te-card>.te-line:first-child strong {font-size:17px;color:#262626}
+.te-card .ant-tag {margin:0;font-size:13px;font-weight:600}
+.te-reason {color:#595959;overflow-wrap:anywhere}
+.te-track {margin:4px 0;color:#606873;font-size:13px}
+.te-grid {display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px 8px;margin:7px 0;color:#666;font-size:12px}
+.te-grid strong {display:block;color:#262626;font-size:15px;font-variant-numeric:tabular-nums}
+.te strong.te-up,.te b.te-up {color:#cf1322}
+.te strong.te-down,.te b.te-down {color:#237804}
+.te strong.te-orange {color:#d46b08}
+.te strong.te-ratio {color:#0958d9}
+.te-foot {border-top:1px solid #ddd;padding-top:6px;font-size:13px;color:#666}
+.te-foot details {margin-left:auto}
+.te-foot details[open] {width:100%}
+.te summary {cursor:pointer;color:#0958d9}
+@media(max-width:1200px){.te-grid{grid-template-columns:repeat(6,1fr)}}
+@media(max-width:680px){.te-grid{grid-template-columns:repeat(3,1fr)}.te-card{padding:8px}.te-stats>div:not(.te-context){flex:1 1 40%}}
