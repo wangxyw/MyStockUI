@@ -1,3 +1,4 @@
+import FocusJourney from './FocusJourney';
 import { formatAlertHistoryMetrics } from './alertHistoryMetrics';
 import {
   Table,
@@ -1458,6 +1459,12 @@ export const MyFocusListComponent = () => {
         </Dropdown>
         <Table
           loading={tableLoading}
+          expandable={{
+            expandedRowRender: (row: any) => (
+              <FocusJourney book="record1" symbol={row.symbol} date={String(row.datestr).slice(0, 10)} />
+            ),
+            columnWidth: 46,
+          }}
           pagination={{ 
             current: currentPage,
             total: total,
@@ -1473,7 +1480,7 @@ export const MyFocusListComponent = () => {
           columns={mergedColumns}
           dataSource={data}
           components={components}
-          rowKey="symbol"
+          rowKey={(record: any) => `${record.symbol}-${record.datestr}`}
         />
       </div>
     </IndustryContext.Provider>

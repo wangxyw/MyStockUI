@@ -1,3 +1,4 @@
+import FocusJourney from './FocusJourney';
 import { formatAlertHistoryMetrics } from './alertHistoryMetrics';
 import {
   Table,
@@ -1164,6 +1165,12 @@ export const MyFocus2ListComponent = () => {
         </Dropdown>
         <Table
           loading={tableLoading}
+          expandable={{
+            expandedRowRender: (row: any) => (
+              <FocusJourney book="record2" symbol={row.symbol} date={String(row.datestr).slice(0, 10)} />
+            ),
+            columnWidth: 46,
+          }}
           pagination={{ current: currentPage, total: total, pageSize: pageSize, onChange: (page)=>{ setCurrentPage(page); handleAllStockData(page); }, showSizeChanger: false, showQuickJumper: true, showTotal: (total)=>`共 ${total} 条记录` }}
           columns={mergedColumns}
           dataSource={data}
