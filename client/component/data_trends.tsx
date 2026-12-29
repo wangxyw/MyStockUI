@@ -99,39 +99,76 @@ const getMTrendPresetViewport = (dates: string[], preset: string) => {
   return { start: Math.max(0, end - Number(preset) + 1), end };
 };
 
-function PoolHealth({date}:{date:string}) {
+type PoolCounts = {
+  book:string; verified:boolean; total:number; used:number; before:number; now:number;
+  lossBefore:number; loss:number; up:number; down:number; repeat:number; lows:number; lowKnown:number;
+};
+type HealthDay = {date:string; start:string; base:string; pools:PoolCounts[]};
+
+function PoolHealth({date,dates,ticks,select,refreshing}:{
+  date:string; dates:string[]; ticks:ReturnType<typeof getMTrendTicks>; select:(date:string)=>void; refreshing:boolean;
+}) {
   const [open,setOpen]=useState(false);
-  const [data,setData]=useState<any>();
+  const [history,setHistory]=useState<Map<string,HealthDay>>();
+  const [failed,setFailed]=useState(false);
+  const start=dates[0], end=dates[dates.length-1];
   useEffect(()=>{
-    if (!date || !open) return;
+    if (!open || refreshing) return;
+    setHistory(undefined);
+    setFailed(false);
     const controller=new AbortController();
     const signal=controller.signal;
     const timer=setTimeout(async()=>{
       try {
-        const resp=await fetch('/api/pool_health?date='+encodeURIComponent(date),{signal});
+        const resp=await fetch('/api/pool_health?'+new URLSearchParams({start,date:end}),{signal});
         const body=await resp.json();
-        if(!signal.aborted) setData(body.date===date?body:{date,error:'健康度暂不可用'});
-      } catch { if(!signal.aborted) setData({date,error:'健康度暂不可用'}); }
+        if(!resp.ok || !Array.isArray(body.rows)) throw new Error();
+        if(!signal.aborted) setHistory(new Map(body.rows.map((row:HealthDay)=>[row.date,row])));
+      } catch { if(!signal.aborted) setFailed(true); }
     },200);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[open,date]);
+  },[open,start,end,refreshing]);
+  const data=history?.get(date);
   const pct=(n:number,total:number)=>total?(n*100/total).toFixed(1)+'%':'未知';
   const pair=(a:number,b:number,n:number,positive:boolean)=><span style={{color:a===b?'#475569':(b>a)===positive?'#bd2828':'#167051'}}>{pct(a,n)} → {pct(b,n)}</span>;
-  return <details data-testid="pool-health" style={{margin:'8px 0 12px',padding:'8px 12px',background:'#f5f8fc',borderRadius:6}}
-    onToggle={e=>setOpen(e.currentTarget.open)}>
-    <summary style={{cursor:'pointer',fontWeight:600}}>报警池历史健康度 · {date}　<small>同一批股票近 5 个交易日变化</small></summary>
-    {open && (data?.date!==date ? <Spin size="small"/> : data.error ? <div>{data.error}</div> : <>
+  return <details data-testid="pool-health" className="health-history" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary><strong className="trend-sub">报警池历史健康度</strong>　{date} · {open?'收起':'展开查看逐日趋势与明细'}</summary>
+    {open && (failed ? <div>健康度暂不可用，请收起后重试</div> : !history || refreshing ? <Spin size="small"/> : <>
+      <div className="health-key">每日取此前 20 至 5 个交易日的报警，逐日滚动。颜色越深占比越高　<i/> 浮盈　<i/> 亏损 ≥5%　<i/> 日计数未核齐或无可核样本</div>
+      {['Record1','Record2'].map((book,k)=><div key={book}>
+        <b>{book}</b>
+        {(['now','loss'] as const).map(metric=>{
+          const name=metric==='now'?'浮盈':'亏≥5%';
+          return <div key={metric} className="m-trend-date-lane health-strip" style={M_TREND_PLOT_INSETS}
+            data-m-date-area role="group" aria-label={book+' '+name}>
+            <span>{name}</span>
+            {dates.map((d,i)=>{
+              const pool=history.get(d)?.pools[k];
+              const value=pool?.verified && pool.used ? pool[metric]/pool.used : null;
+              const label=d+' · '+book+' '+name+' '+(value===null?'未核齐或无样本':pct(pool![metric],pool!.used)+'（'+pool![metric]+'/'+pool!.used+'）');
+              return <button key={d} type="button" className="m-trend-anomaly-day" data-date={d}
+                title={label} aria-label={label} aria-pressed={d===date} tabIndex={d===date?0:-1}
+                onClick={()=>select(d)} onKeyDown={e=>onMTrendDateKey(e,dates,i,select)}
+                style={{background:value===null?'#dae2eb':`rgba(${metric==='now'?'194,43,47':'12,118,90'},${.08+.92*value})`}}/>;
+            })}
+            <MTrendDateGuide/>
+          </div>;
+        })}
+      </div>)}
+      <MTrendDateAxis ticks={ticks}/>
+      {!data ? <div>当日行情或历史交易日不足</div> : <>
       <p style={{margin:'6px 0'}}>报警区间 {data.start} 至 {data.base}，每股取最后一次报警。对比 {data.base} → {date}，按报警日收盘计算浮盈，未扣费。</p>
       <div style={{overflowX:'auto'}}><table className="pool-health-table">
         <thead><tr>{['报警池','可核 / 去重','浮盈占比','亏损 ≥5%','转入 / 转出浮盈','重复创新低'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-        <tbody>{data.pools.map((v:any)=><tr key={v.book}>
+        <tbody>{data.pools.map(v=><tr key={v.book}>
           <td><b>{v.book==='record1'?'Record1':'Record2'}</b> · {v.verified?'日计数相符':'仅留存样本，覆盖未核齐'}</td>
           {!v.used?<td colSpan={5}>{v.verified&&!v.total?'无报警':'无可核样本，可能已归档或缺价'}</td>:<>
           <td>{v.used} / {v.total}</td><td>{pair(v.before,v.now,v.used,true)}</td><td>{pair(v.lossBefore,v.loss,v.used,false)}</td>
           <td>+{v.up} / −{v.down} 只</td><td>{v.lows?pct(v.repeat,v.lows)+' ('+v.repeat+'/'+v.lows+')':'无可比基数'} · 可核 {v.lowKnown}</td></>}
         </tr>)}</tbody>
       </table></div>
-      <small>留存报警与收盘价回算，非当时封存或策略准入。缺价剔除。重复创新低为前 5 日曾创 20 日收盘新低、随后 5 日再创新低的比例。红为改善，绿为恶化。</small>
+      <small>留存报警与收盘价回算，非当时封存或策略准入。缺价剔除。重复创新低为前 5 日曾创 20 日收盘新低、随后 5 日再创新低的比例。表中红为改善，绿为恶化。</small>
+      </>}
     </>)}
   </details>;
 }
@@ -491,7 +528,7 @@ const SimpleAlarmTrend: React.FC = () => {
     return (
       <div data-testid="m-anomaly-timeline" style={{ margin: '8px 0 12px' }}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6, fontSize: 14, color: '#595959' }}>
-          <strong>全市场当日状态（收盘后识别）</strong>
+          <strong className="trend-sub">全市场当日状态（收盘后识别）</strong>
           <span><i style={{ display: 'inline-block', width: 11, height: 7, background: '#cf1322', borderRadius: 2, marginRight: 4 }} />短期偏热</span>
           <span><i style={{ display: 'inline-block', width: 11, height: 7, background: '#389e0d', borderRadius: 2, marginRight: 4 }} />明显偏弱</span>
           <span><i style={{ display: 'inline-block', width: 11, height: 8, background: 'linear-gradient(to bottom,#cf1322 0 50%,#389e0d 50% 100%)', borderRadius: 2, marginRight: 4 }} />同时出现</span>
@@ -898,7 +935,7 @@ const SimpleAlarmTrend: React.FC = () => {
         {[...stages].sort((a, b) => b.stage_key.localeCompare(a.stage_key)).map((stage) => (
           <div key={stage.stage_key} style={{ flex: '0 0 285px', border: '1px solid #e5e5e5', borderRadius: 8, padding: '10px 12px', background: '#fff' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-              <span style={{ fontWeight: 700, color: '#262626' }}>{stage.stage_key}</span>
+              <span className="trend-sub">{stage.stage_key}</span>
               <span style={{ fontSize: 12, color: '#8c8c8c' }}>{stage.start_date} 至 {stage.end_date}</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1125,7 +1162,7 @@ const SimpleAlarmTrend: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: '24px', background: '#f0f2f5', minHeight: '100vh' }}>
+    <div className="da-trends" style={{ padding: '24px', background: '#f0f2f5', minHeight: '100vh' }}>
       <Card 
         title="股票预警趋势分析" 
         bordered={false}
@@ -1198,8 +1235,8 @@ const SimpleAlarmTrend: React.FC = () => {
             <MTrendInteraction dates={visibleMDisplayDates} selectedDate={mPinnedDate} onSelect={selectMDate}>
               {displayedMTempR1.length > 0 ? (
                 <div data-testid="m-record1-chart" style={{ marginBottom: 10 }}>
-                  <div style={{ marginBottom: 6, fontSize: 15, color: '#595959', fontWeight: 600 }}>
-                    中小盘(Record1) 报警池M：各统计口径分段，灰虚线=历史vol10回退，实心=PIT，空心=研究重构
+                  <div className="trend-caption">
+                    <strong className="trend-sub">中小盘(Record1) 报警池M</strong>　各统计口径分段，灰虚线=历史vol10回退，实心=PIT，空心=研究重构
                   </div>
                   {renderMChart(alignedMTempR1)}
                 </div>
@@ -1210,8 +1247,8 @@ const SimpleAlarmTrend: React.FC = () => {
               )}
               {displayedMTempR2.length > 0 ? (
                 <div data-testid="m-record2-chart">
-                  <div style={{ marginBottom: 6, fontSize: 15, color: '#595959', fontWeight: 600 }}>
-                    中大盘(Record2) 报警池M：vol20与历史vol10分段展示，实心=PIT，空心=研究重构
+                  <div className="trend-caption">
+                    <strong className="trend-sub">中大盘(Record2) 报警池M</strong>　vol20与历史vol10分段展示，实心=PIT，空心=研究重构
                   </div>
                   {renderMChart(alignedMTempR2)}
                 </div>
@@ -1225,6 +1262,7 @@ const SimpleAlarmTrend: React.FC = () => {
                 pools={[displayedMTempR1, displayedMTempR2]}
                 visibleDates={visibleMDisplayDates} ticks={mDateTicks} selectedDate={mActiveDate}
                 dailyState={anomalyByDate.get(mActiveDate)?.state} onSelectDate={selectMDate} />
+              {mActiveDate && <PoolHealth date={mActiveDate} dates={visibleMDisplayDates} ticks={mDateTicks} select={selectMDate} refreshing={mTempLoading}/>}
             </MTrendInteraction>
             <div style={{ marginBottom: 12, fontSize: 13, color: '#595959' }}>
               <strong>全市场当日状态说明</strong> · 灰色斜纹表示缺数，浅灰表示未触发异常。
@@ -1232,10 +1270,9 @@ const SimpleAlarmTrend: React.FC = () => {
               {marketAnomaly?.rows.some(item => item.evidence_scope === 'RECONSTRUCTED') && <span> 含历史重建。</span>}
               {mDataErrors.market && <span style={{ color: '#a61d24' }}> {mDataErrors.market}</span>}
             </div>
-            {mActiveDate && <PoolHealth date={mActiveDate}/>}
             <CalScenarioPanel pinned={!!mPinnedDate} date={mActiveDate} r1={mTempR1} r2={mTempR2} />
             <div style={{ marginBottom: 12, fontSize: 14, color: '#595959' }}>
-              <strong>报警池M与策略窗口</strong>：以下分别描述Record1、Record2选股样本，不等同于全市场冷热。
+              <strong className="trend-sub">报警池M与策略窗口</strong>：以下分别描述Record1、Record2选股样本，不等同于全市场冷热。
               未来走势研究尚未验证出稳定的新增提前预警，当前状态不作为未来涨跌概率。
             </div>
             {(mDataErrors.record1 || mDataErrors.record2) && (

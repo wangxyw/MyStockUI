@@ -6339,59 +6339,82 @@ router.get('/board/board_trend', (req: Request, res: Response) => {
 // Compare the same names at both closes. No post-selection returns or live holdings.
 router.get('/pool_health', async (req, res) => {
   const date = String(req.query.date || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({error:'日期无效'});
+  const start = String(req.query.start || date);
+  if (![date,start].every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d))) ||
+      start > date || Date.parse(date)-Date.parse(start)> 366*10*86400000)
+    return res.status(400).json({error:'日期范围无效'});
   try {
     const calendar:any = await queryDB(`SELECT DISTINCT LEFT(datestr,10) d FROM stock_day_common_data
-      WHERE datestr BETWEEN DATE_SUB('${date}', INTERVAL 100 DAY) AND '${date} 23:59:59' ORDER BY d DESC LIMIT 41`);
-    const days:string[] = calendar.map((r:any)=>r.d).reverse();
-    if (days.length!==41 || days[40]!==date) return res.json({date,error:'当日行情或历史交易日不足'});
-    const windows:any = await queryDB(`SELECT record_type,LEFT(datestr,10) d,alarm_count FROM daily_m
-      WHERE datestr BETWEEN '${days[20]}' AND '${days[35]} 23:59:59'`);
-    const pools: Array<{book:string;verified:boolean;[key:string]:string|boolean|number}> = [];
-    for (const [book,table] of [['record1','focus_stocks_ai'],['record2','focus_stocks2_ai']]) {
-      const alerts:any = await queryDB(`SELECT symbol,LEFT(datestr,10) d FROM ${table}
-        WHERE datestr BETWEEN '${days[20]}' AND '${days[35]} 23:59:59' ORDER BY datestr`);
-      const latest = new Map<string,number>();
-      for (const a of alerts) if (/^[a-z]{2}\d{6}$/.test(a.symbol) && days.includes(a.d)) latest.set(a.symbol,days.indexOf(a.d));
-      const verified = days.slice(20,36).every(d=>{
-        const day=windows.find((v:any)=>v.d===d && v.record_type===book);
-        return day?.alarm_count!=null && Number(day.alarm_count)===alerts.filter((v:any)=>v.d===d).length;
-      });
-      const prices = new Map<string,Map<string,number>>();
-      if (latest.size) {
-        const rows:any = await queryDB(`SELECT symbol,LEFT(datestr,10) d,finalprice FROM stock_day_common_data
-          WHERE datestr BETWEEN '${days[0]}' AND '${date} 23:59:59'
-          AND symbol IN (${Array.from(latest.keys(),s=>"'"+s+"'").join(',')})`);
-        for (const r of rows) {
-          const series=prices.get(r.symbol)||new Map<string,number>();
-          series.set(r.d,series.has(r.d)?NaN:Number(r.finalprice));
-          prices.set(r.symbol,series);
+      WHERE datestr BETWEEN DATE_SUB('${start}', INTERVAL 100 DAY) AND '${date} 23:59:59' ORDER BY d`);
+    const all:string[] = calendar.map((r:any)=>r.d);
+    const first=all.findIndex(d=>d>=start);
+    const results = new Map<string, {date:string;start:string;base:string;pools:any[]}>();
+    // Batch prices in bounded blocks. Every observation uses only its own trailing 41 sessions.
+    for (let i=Math.max(40,first); first>=0 && i<all.length; i+=60) {
+      if (res.destroyed) return;
+      const end=Math.min(i+60,all.length);
+      const range=`datestr BETWEEN '${all[i-20]}' AND '${all[end-6]} 23:59:59'`;
+      const windows:any=await queryDB(`SELECT record_type,LEFT(datestr,10) d,alarm_count FROM daily_m WHERE ${range}`);
+      for (const [book,table] of [['record1','focus_stocks_ai'],['record2','focus_stocks2_ai']]) {
+        const alerts:any=await queryDB(`SELECT symbol,LEFT(datestr,10) d FROM ${table} WHERE ${range}`);
+        const byDay=new Map<string,string[]>();
+        const symbols=new Set<string>();
+        for (const a of alerts) {
+          if (!/^[a-z]{2}\d{6}$/.test(a.symbol)) continue;
+          if (!byDay.has(a.d)) byDay.set(a.d,[]);
+          byDay.get(a.d)!.push(a.symbol);
+          symbols.add(a.symbol);
+        }
+        const prices=new Map<string,Map<string,number>>();
+        if (symbols.size) {
+          const rows:any=await queryDB(`SELECT symbol,LEFT(datestr,10) d,finalprice FROM stock_day_common_data
+            WHERE datestr BETWEEN '${all[i-40]}' AND '${all[end-1]} 23:59:59'
+            AND symbol IN (${Array.from(symbols,s=>"'"+s+"'").join(',')})`);
+          for (const r of rows) {
+            const series=prices.get(r.symbol)||new Map<string,number>();
+            series.set(r.d,series.has(r.d)?NaN:Number(r.finalprice));
+            prices.set(r.symbol,series);
+          }
+        }
+        for (let t=i;t<end;t++) {
+          const days=all.slice(t-40,t+1);
+          const latest=new Map<string,number>();
+          let verified=true;
+          for (let j=20;j<=35;j++) {
+            const list=byDay.get(days[j])||[];
+            for (const symbol of list) latest.set(symbol,j);
+            const day=windows.find((v:any)=>v.d===days[j] && v.record_type===book);
+            if (day?.alarm_count==null || Number(day.alarm_count)!==list.length) verified=false;
+          }
+          const result=results.get(all[t]) || {date:all[t],start:days[20],base:days[35],pools:[] as any[]};
+          results.set(all[t],result);
+          let used=0, before=0, now=0, lossBefore=0, loss=0, up=0, down=0, lows=0, repeat=0, lowKnown=0;
+          latest.forEach((index,symbol)=>{
+            const series=prices.get(symbol);
+            const p=days.map(d=>series?.get(d) || 0);
+            if (p.slice(index).some(x=>x<=0)) return;
+            used++;
+            const old=p[35]>p[index], win=p[40]>p[index];
+            if(old) before++;
+            if(win) now++;
+            if(p[35]<=p[index]*.95+1e-8) lossBefore++;
+            if(p[40]<=p[index]*.95+1e-8) loss++;
+            if(!old && win) up++;
+            if(old && !win) down++;
+            if(p.slice(11).some(x=>x<=0)) return;
+            lowKnown++;
+            const low=(i:number)=>p[i]<Math.min(...p.slice(i-20,i));
+            if ([31,32,33,34,35].some(low)) {
+              lows++;
+              if ([36,37,38,39,40].some(low)) repeat++;
+            }
+          });
+          result.pools.push({book,verified,total:latest.size,used,before,now,lossBefore,loss,up,down,lows,repeat,lowKnown});
         }
       }
-      let used=0, before=0, now=0, lossBefore=0, loss=0, up=0, down=0, lows=0, repeat=0, lowKnown=0;
-      latest.forEach((index,symbol)=>{
-        const series=prices.get(symbol);
-        const p=days.map(d=>series?.get(d) || 0);
-        if (p.slice(index).some(x=>x<=0)) return;
-        used++;
-        const old=p[35]>p[index], win=p[40]>p[index];
-        if(old) before++;
-        if(win) now++;
-        if(p[35]<=p[index]*.95+1e-8) lossBefore++;
-        if(p[40]<=p[index]*.95+1e-8) loss++;
-        if(!old && win) up++;
-        if(old && !win) down++;
-        if(p.slice(11).some(x=>x<=0)) return;
-        lowKnown++;
-        const low=(i:number)=>p[i]<Math.min(...p.slice(i-20,i));
-        if ([31,32,33,34,35].some(low)) {
-          lows++;
-          if ([36,37,38,39,40].some(low)) repeat++;
-        }
-      });
-      pools.push({book,verified,total:latest.size,used,before,now,lossBefore,loss,up,down,lows,repeat,lowKnown});
     }
-    res.json({date,start:days[20],base:days[35],pools});
+    res.json(req.query.start ? {rows:Array.from(results.values())} :
+      results.get(date) || {date,error:'当日行情或历史交易日不足'});
   } catch { res.status(500).json({error:'报警池健康度暂不可用'}); }
 });
 

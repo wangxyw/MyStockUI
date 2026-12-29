@@ -74,7 +74,7 @@ export default function CalScenarioPanel({ date: active, pinned, r1, r2 }: { dat
   }, [r1,r2,active,pinned]);
   if (!date) return null;
   return <div data-testid="cal-scenarios" style={{background:'#f5f8fc',borderRadius:10,padding:12,marginBottom:12,color:'#334155',fontSize:13,lineHeight:1.7}}>
-    <div style={{marginBottom:7}}><strong style={{fontSize:15}}>窗口转换推演 · {date}</strong>　未来 5 日首次换档 · 周末顺延，未扣节假日 · 仅供观察</div>
+    <div style={{marginBottom:7}}><strong className="trend-sub">窗口转换推演 · {date}</strong>　未来 5 日首次换档 · 周末顺延，未扣节假日 · 仅供观察</div>
     {active!==date && <div style={{marginBottom:6,color:'#8a5300'}}>{active} 两库窗口未齐，以下为最近共同窗口日 {date} 的推演。</div>}
     <div style={{display:'flex',flexWrap:'wrap',gap:10}}>
       <Pool rows={r1} date={date} id={1}/><Pool rows={r2} date={date} id={2}/>

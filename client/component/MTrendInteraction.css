@@ -19,3 +19,40 @@
   font: 11px/16px system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
+
+.da-trends .ant-card > .ant-card-head {
+  background: #eff5fc;
+  border-bottom: 1px solid #cddced;
+  border-left: 5px solid #3168a3;
+  padding: 0 16px;
+}
+.da-trends .ant-card-head-wrapper { flex-wrap: wrap; gap: 0 12px; }
+.da-trends .ant-card-head .ant-card-head-title {
+  font-size: 21px;
+  line-height: 1.4;
+  padding: 12px 0;
+  font-weight: 700;
+  color: #153756;
+  white-space: normal;
+  flex: 1 1 auto;
+}
+.da-trends .trend-sub, .da-trends .local-regime-history-head > strong {
+  border-left: 3px solid #7195bc;
+  padding-left: 8px;
+  font-size: 17px;
+  font-weight: 650;
+  color: #233e5b;
+}
+.da-trends .trend-caption { color: #546779; font-size: 13px; margin-bottom: 6px; }
+.health-history { margin: 12px 0; padding: 8px 0; border-block: 1px solid #dce5ed; }
+.health-history summary { cursor: pointer; color: #455f7c; }
+.health-key { margin: 8px 0; color: #475b71; font-size: 13px; }
+.health-key i { display: inline-block; width: 32px; height: 10px; background: linear-gradient(to right,#faeaea,#c22b2f); }
+.health-key i:nth-child(2) { background: linear-gradient(to right,#ebf4f2,#0c765a); }
+.health-key i:last-child { background: #dae2eb; }
+.health-strip { display: flex; height: 17px; margin-block: 3px; }
+.health-strip > span:first-child { position: absolute; right: calc(100% + 5px); font: 12px/17px system-ui; white-space: nowrap; }
+@media (max-width: 720px) {
+  .da-trends .ant-card-head .ant-card-head-title { font-size: 19px; }
+  .da-trends .ant-card-head .ant-card-extra { padding: 0 0 8px; margin-left: 0; }
+}
