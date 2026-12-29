@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Select, Space, Spin } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
-import type { MarketAnomalyItem } from './data_trends_semantics';
+import type { MarketAnomalyItem, MTempItem } from './data_trends_semantics';
 import { MTrendDateAxis, MTrendDateGuide, M_TREND_PLOT_INSETS, onMTrendDateKey } from './MTrendInteraction';
 import { getMarketRegimeReadout } from './market_regime_readout';
 import './LocalMarketRegimePanel.css';
@@ -176,13 +176,14 @@ export function useLocalMarketRegime() {
 
 const LocalMarketRegimePanel: React.FC<{
   source: ReturnType<typeof useLocalMarketRegime>;
+  pools: MTempItem[][];
   daysTill: string;
   visibleDates: string[];
   ticks: React.ComponentProps<typeof MTrendDateAxis>['ticks'];
   selectedDate?: string;
   dailyState?: MarketAnomalyItem['state'];
   onSelectDate: (date: string) => void;
-}> = ({ source, daysTill, visibleDates, ticks, selectedDate, dailyState, onSelectDate }) => {
+}> = ({ source, pools, daysTill, visibleDates, ticks, selectedDate, dailyState, onSelectDate }) => {
   const { payload, loading, error, load } = source;
   const rows = (payload?.rows || []).filter(row => row.date <= daysTill);
   const latest = rows[rows.length - 1];
@@ -190,6 +191,15 @@ const LocalMarketRegimePanel: React.FC<{
   const displayedDate = selectedDate ?? latest?.date;
   const day = displayedDate ? byDate.get(displayedDate) : undefined;
   const readout = getMarketRegimeReadout(day, dailyState);
+  const windows = pools.map(list => {
+    const row = list.find(x => x.datestr === displayedDate);
+    const code = row?.trail_data_complete === true ? row.window_signal : undefined;
+    const label = code === 'GOOD_ALLOW' ? '偏强' : code === 'BAD_GUARD' ? '风险' : code === 'NEUTRAL_WAIT' ? '中性' : '未知';
+    const scope = row?.window_snapshot_scope;
+    const source = scope === 'POINT_IN_TIME' ? '当日快照' : scope === 'RECONSTRUCTED' ? '历史重建' : '来源未知';
+    return {label, source, code, formal: scope === 'POINT_IN_TIME' && label !== '未知'};
+  });
+  const r1 = windows[0];
   const choiceDates = [...new Set([...rows.map(row => row.date), ...(displayedDate ? [displayedDate] : [])])].sort().reverse();
 
   return (
@@ -226,10 +236,16 @@ const LocalMarketRegimePanel: React.FC<{
       {displayedDate && <div className="local-regime-action" data-kind={readout.kind} data-date={displayedDate}
         data-testid="m-regime-action-readout" aria-live="polite" aria-atomic="true">
         <div className="local-regime-action-heading">
-          <span>操作解读 · {displayedDate} 收盘后</span>
+          <span>全市场环境 · {displayedDate} 收盘后</span>
           <span>研究参考 · 正式准入以各池当日正式 M 快照和各自策略为准</span>
         </div>
         <div className="local-regime-action-title">{readout.title}</div>
+        <div className="regime-admission" data-testid="admission">
+          {windows.map((v,i)=><span key={i}>Record{i+1} M　<b data-signal={v.code}>{v.label}</b> · {v.source}</span>)}
+          <strong>三队 Record1 准入　{!r1.formal ? '缺当日正式快照或数据不全，无法确认' :
+            r1.code === 'GOOD_ALLOW' ? '窗口通过，仍需核对个股、资金与仓位' :
+            (readout.kind === 'screen' ? '市场可筛选，但' : '') + '窗口未放行，暂不新增'}</strong>
+        </div>
         <div className="local-regime-action-notes">
           {day && day.advance !== null && <p><strong>当日上涨</strong> {Math.round(day.n * day.advance / 100).toLocaleString()} / {day.n.toLocaleString()} 只（{percent(day.advance)}）</p>}
           <p><strong>主导依据</strong> {readout.reason}</p>

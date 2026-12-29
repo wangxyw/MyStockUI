@@ -92,11 +92,44 @@ export function executionText(r: any) {
   return r.status === 'QUALIFIED' ? '符合条件 · 后续执行未知' : '执行未知';
 }
 
+function Opportunity({teams,date,asOf}:{teams:any[];date:string;asOf:string}) {
+  const [open,setOpen] = useState(false);
+  return <div className="window-review" data-testid="opportunity">
+    <Button type="link" size="small" aria-expanded={open} onClick={()=>setOpen(!open)}>
+      {open?'收起':'展开'}窗口拦截与机会成本复盘 · {date}</Button>
+    {open && <>
+      <p className="ai-note">事后模拟至 {asOf} · 仅统计窗口未放行且未买入的记录。假设次日开盘买入，第 20 个交易日收盘卖出，扣往返 0.20 个百分点。未按原条件单或资金限额执行，非账户损益。</p>
+      {teams.map(t=>{
+        const rows=t.list.filter((r:any)=>r.windowReplay && !r.actual.buyDate);
+        const known=rows.filter((r:any)=>Number.isFinite(r.windowReplay.net));
+        const wins=known.filter((r:any)=>r.windowReplay.net>0).length;
+        const losses=known.filter((r:any)=>r.windowReplay.net<0).length;
+        const mean=known.length && known.length===rows.length ? known.reduce((n:number,r:any)=>n+r.windowReplay.net,0)/rows.length : null;
+        return rows.length ? <details key={t.id}>
+          <summary><b>{t.label}</b>　拦截 {rows.length} · 可核 {known.length} · 错过盈利 {wins} · 避开亏损 {losses}　批次均值 {mean==null?'待核':<ReturnValue value={mean}/>}
+          {rows.some((r:any)=>r.captureScope==='RECONSTRUCTED') && ' · 含历史重建'}</summary>
+          <Table size="small" rowKey="id" dataSource={rows} pagination={{pageSize:10,hideOnSinglePage:true,showSizeChanger:false}} scroll={{x:720}}
+            columns={[
+              {title:'股票',render:(_,r:any)=>r.name+' '+r.symbol},
+              {title:'规则',dataIndex:'ruleId'},
+              {title:'拦截原因',render:(_,r:any)=>executionText(r)},
+              {title:'模拟区间',render:(_,r:any)=>r.windowReplay.entry ? r.windowReplay.entry+' 至 '+r.windowReplay.exit : r.windowReplay.state},
+              {title:'模拟净收益',render:(_,r:any)=>r.windowReplay.net==null?'未知':<ReturnValue value={r.windowReplay.net}/>}
+            ]}/>
+        </details> : <div key={t.id}>{t.label} · {t.account?.covered?'无窗口拦截':'无可核拦截记录'}</div>;
+      })}
+      <small>按队内已记录候选等权，未满期、缺价或进出单价不记零，整批完整才显示均值。各队可能同源，不合并计票。</small>
+    </>}
+  </div>;
+}
+
 function DailyDecisions({ data }: {data:any}) {
   const [selected,setSelected] = useState('');
-  const days = Array.from(new Set<string>(data.teams.flatMap((t:any) => (t.daily || []).map((v:any)=>v.date)))).sort().reverse();
+  const [blockedOnly,setBlockedOnly] = useState(false);
+  const blockedDates = new Set(data.teams.flatMap((t:any)=>t.candidates.filter((r:any)=>r.windowReplay && !r.actual.buyDate).map((r:any)=>r.decisionDate)));
+  const days = Array.from(new Set<string>(data.teams.flatMap((t:any) => (t.daily || []).map((v:any)=>v.date)))).filter(d=>!blockedOnly || blockedDates.has(d)).sort().reverse();
   const date = days.includes(selected) ? selected : days[0];
-  if (!date) return null;
+  if (!date) return blockedOnly ? <Button onClick={()=>setBlockedOnly(false)}>无拦截日期 · 返回全部</Button> : null;
   const teams = data.teams.map((team:any) => {
     const account = team.daily?.find((v:any)=>v.date===date);
     const list = team.candidates.filter((v:any)=>v.decisionDate===date)
@@ -117,6 +150,7 @@ function DailyDecisions({ data }: {data:any}) {
       <div style={{flex:1,minWidth:260}}><h2>每日选股决策与资金使用</h2>
         <p>选股日收盘、分配新单前的账户估算 · 成交跟踪至 {data.meta.asOf}</p></div>
       <Space wrap>
+        <Button type={blockedOnly?'primary':'default'} onClick={()=>setBlockedOnly(!blockedOnly)}>仅看窗口拦截日</Button>
         <Button disabled={days.indexOf(date)===days.length-1} onClick={()=>setSelected(days[days.indexOf(date)+1])}>前一日</Button>
         <Select aria-label="选股决策日期" showSearch value={date} onChange={setSelected} style={{width:165}}
           options={days.map(d=>({label:d,value:d}))}/>
@@ -141,6 +175,7 @@ function DailyDecisions({ data }: {data:any}) {
           {title:'实际执行 / 原因',render:(_,r:any)=><Tooltip title={r.reason||'无原始说明'}><span>{executionText(r)}</span></Tooltip>},
           {title:'候选来源',render:(_,r:any)=>r.captureScope==='SHADOW_ONLY'?'仅观察':r.captureScope==='OBSERVED'?'当日快照':r.captureScope==='RECONSTRUCTED'?'历史重建':'订单记录'}
         ]}/>}}/>
+    <Opportunity key={date+data.meta.asOf} teams={teams} date={date} asOf={data.meta.asOf}/>
     <p className="ai-note">展开团队查看顺位。按同日已记录候选的原始优先级升序排列，同值并列。可用资金和仓位按当日权益扣除未结旧单估算，非逐单余额。实际买入按选股日归属，金额不含费用。旧流水可能缺候选，独立于下方筛选。</p>
   </section>;
 }

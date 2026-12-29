@@ -99,6 +99,43 @@ const getMTrendPresetViewport = (dates: string[], preset: string) => {
   return { start: Math.max(0, end - Number(preset) + 1), end };
 };
 
+function PoolHealth({date}:{date:string}) {
+  const [open,setOpen]=useState(false);
+  const [data,setData]=useState<any>();
+  useEffect(()=>{
+    if (!date || !open) return;
+    const controller=new AbortController();
+    const signal=controller.signal;
+    const timer=setTimeout(async()=>{
+      try {
+        const resp=await fetch('/api/pool_health?date='+encodeURIComponent(date),{signal});
+        const body=await resp.json();
+        if(!signal.aborted) setData(body.date===date?body:{date,error:'健康度暂不可用'});
+      } catch { if(!signal.aborted) setData({date,error:'健康度暂不可用'}); }
+    },200);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[open,date]);
+  const pct=(n:number,total:number)=>total?(n*100/total).toFixed(1)+'%':'未知';
+  const pair=(a:number,b:number,n:number,positive:boolean)=><span style={{color:a===b?'#475569':(b>a)===positive?'#bd2828':'#167051'}}>{pct(a,n)} → {pct(b,n)}</span>;
+  return <details data-testid="pool-health" style={{margin:'8px 0 12px',padding:'8px 12px',background:'#f5f8fc',borderRadius:6}}
+    onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary style={{cursor:'pointer',fontWeight:600}}>报警池历史健康度 · {date}　<small>同一批股票近 5 个交易日变化</small></summary>
+    {open && (data?.date!==date ? <Spin size="small"/> : data.error ? <div>{data.error}</div> : <>
+      <p style={{margin:'6px 0'}}>报警区间 {data.start} 至 {data.base}，每股取最后一次报警。对比 {data.base} → {date}，按报警日收盘计算浮盈，未扣费。</p>
+      <div style={{overflowX:'auto'}}><table className="pool-health-table">
+        <thead><tr>{['报警池','可核 / 去重','浮盈占比','亏损 ≥5%','转入 / 转出浮盈','重复创新低'].map(x=><th key={x}>{x}</th>)}</tr></thead>
+        <tbody>{data.pools.map((v:any)=><tr key={v.book}>
+          <td><b>{v.book==='record1'?'Record1':'Record2'}</b> · {v.verified?'日计数相符':'仅留存样本，覆盖未核齐'}</td>
+          {!v.used?<td colSpan={5}>{v.verified&&!v.total?'无报警':'无可核样本，可能已归档或缺价'}</td>:<>
+          <td>{v.used} / {v.total}</td><td>{pair(v.before,v.now,v.used,true)}</td><td>{pair(v.lossBefore,v.loss,v.used,false)}</td>
+          <td>+{v.up} / −{v.down} 只</td><td>{v.lows?pct(v.repeat,v.lows)+' ('+v.repeat+'/'+v.lows+')':'无可比基数'} · 可核 {v.lowKnown}</td></>}
+        </tr>)}</tbody>
+      </table></div>
+      <small>留存报警与收盘价回算，非当时封存或策略准入。缺价剔除。重复创新低为前 5 日曾创 20 日收盘新低、随后 5 日再创新低的比例。红为改善，绿为恶化。</small>
+    </>)}
+  </details>;
+}
+
 const SimpleAlarmTrend: React.FC = () => {
   const hotAlphaDefaultStartMonth = '2025-03';
   const [days, setDays] = useState<number>(120);
@@ -1185,6 +1222,7 @@ const SimpleAlarmTrend: React.FC = () => {
               )}
               {renderMarketAnomalyStrip()}
               <LocalMarketRegimePanel source={localMarketRegime} daysTill={daysTill}
+                pools={[displayedMTempR1, displayedMTempR2]}
                 visibleDates={visibleMDisplayDates} ticks={mDateTicks} selectedDate={mActiveDate}
                 dailyState={anomalyByDate.get(mActiveDate)?.state} onSelectDate={selectMDate} />
             </MTrendInteraction>
@@ -1194,6 +1232,7 @@ const SimpleAlarmTrend: React.FC = () => {
               {marketAnomaly?.rows.some(item => item.evidence_scope === 'RECONSTRUCTED') && <span> 含历史重建。</span>}
               {mDataErrors.market && <span style={{ color: '#a61d24' }}> {mDataErrors.market}</span>}
             </div>
+            {mActiveDate && <PoolHealth date={mActiveDate}/>}
             <CalScenarioPanel pinned={!!mPinnedDate} date={mActiveDate} r1={mTempR1} r2={mTempR2} />
             <div style={{ marginBottom: 12, fontSize: 14, color: '#595959' }}>
               <strong>报警池M与策略窗口</strong>：以下分别描述Record1、Record2选股样本，不等同于全市场冷热。

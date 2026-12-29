@@ -28,3 +28,7 @@ body:has(.ai-competition) .ant-menu, body:has(.ai-competition) .ant-btn { font-s
 .ai-competition .ant-picker-input > input, .ai-competition .ant-picker-header-view, .ai-competition .ant-picker-cell-inner { font-size: 17px; }
 .ai-consensus-member { padding: 3px 0; }.ai-consensus-member + .ai-consensus-member { border-top: 1px solid #e3e8f1; margin-top: 6px; padding-top: 8px; }
 @media (max-width: 760px) { .ai-competition { padding: 16px 12px 28px; }.ai-heading h1 { font-size: 24px; }.ai-heading { align-items: flex-start; }.ai-team-summary { grid-template-columns: 1fr; gap: 8px; }.ai-section { padding: 14px; }.ai-team-card .ant-card-body { padding: 12px 18px; }.ai-big { font-size: 28px; } }
+
+.window-review {margin-top:10px;background:#f5f8fc;padding:7px 12px;border-radius:6px;color:#374960;font-size:13px}
+.window-review summary {cursor:pointer;padding:7px 0;border-top:1px solid #dde5ef}
+.window-review small {color:#55677e}

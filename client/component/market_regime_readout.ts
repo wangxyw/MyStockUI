@@ -55,17 +55,17 @@ export function getMarketRegimeReadout(row?: RegimeEvidence, daily?: MarketAnoma
     return observe('信号分化', reason, '复核当日分化是否缓解，以及波段方向是否延续。');
   }
   if (background === 1 && swing === 1) return {
-    kind: 'screen', title: '出手 · 可筛选候选',
+    kind: 'screen', title: '市场偏强 · 可筛选候选',
     reason: daily === 'HOT' ? '中期与波段同向上行，当日另有短期偏热提示。' : '中期与波段同向上行，异常未触发。',
-    next: '按现有候选条件筛选，并复核波段是否继续确认。',
+    next: '筛选后核对所属报警池的当日 M 窗口和策略条件，再判断能否新增。',
   };
   if (background === -1 && swing === -1) return {
-    kind: 'pause', title: '停手 · 暂停新增评估',
+    kind: 'pause', title: '市场偏弱 · 暂停新增评估',
     reason: '中期背景与波段同时下行，弱势仍在延续。',
     next: '等波段出现确认的修复，再评估恢复筛选。',
   };
   if (background === 1 || swing === -1) return {
-    kind: 'slow', title: '收手 · 暂缓加码',
+    kind: 'slow', title: '趋势分化 · 暂缓加码',
     reason: background === 1
       ? `中期仍向上，波段已${swing === 0 ? '进入盘整' : '转为下行'}，当前以波段变化为主。`
       : '中期背景中性，波段已经下行，当前以波段走弱为主。',

@@ -411,6 +411,22 @@ export const candidateActual = (candidate: Candidate, trades: Row[], asOf: strin
   const sell = relevant.find(t => t.action === 'SELL' && t.trade_date > buy.trade_date && (!t.buy_date || t.buy_date === buy.trade_date));
   return { buyPrice: positive(buy.price), shares: positive(buy.shares), amount: positive(buy.amount), status: sell ? 'CLOSED' : 'OPEN', returnPct: sell && positive(buy.amount) !== null && finite(sell.pnl) !== null ? round(Number(sell.pnl) / (Number(buy.amount) + (finite(buy.fee) || 0)) * 100) : null, pnl: sell ? finite(sell.pnl) : null, buyDate: buy.trade_date, sellDate: sell?.trade_date || null, reason: sell?.reason || '实际持仓未退出' };
 };
+// Fixed market-day comparison. Never roll a missing or locked entry to another day.
+export function windowReplay(series: Bar[], dates: string[], decision: string, asOf: string) {
+  const i = dates.indexOf(decision);
+  if (i < 0) return {state:'缺选股日'};
+  const exit = dates[i+20];
+  if (!exit || exit > asOf) return {state:'未满20日'};
+  const k = series.findIndex(b => b.date === dates[i+1]);
+  if (k < 0 || series[k+19]?.date !== exit ||
+      series.slice(k,k+20).some((bar,n)=>bar.date !== dates[i+1+n])) return {state:'行情不全'};
+  const first = series[k], last = series[k+19];
+  if (!first.open) return {state:'缺开盘价'};
+  if ([first,last].some(b=>b.high == null || b.low == null || b.high <= b.low))
+    return {state:'进出单价或缺价'};
+  return {state:'可核',entry:first.date,exit,net:round((last.close/first.open-1)*100-.2)};
+}
+
 export function buildDashboard(teams: TeamData[], bars: Record<string, Bar[]>, marketDates: string[], industries: Record<string, string>, alerts: any[], options: any, policy: any) {
   const availableDate = marketDates[marketDates.length - 1];
   if (!availableDate) throw new Error('行情日期缺失');
@@ -455,7 +471,8 @@ export function buildDashboard(teams: TeamData[], bars: Record<string, Bar[]>, m
       if (c.alertPrice === null && c.alertDate) c.alertPrice = prices.find(b => b.date === c.alertDate)?.close || null;
       if (!c.industry) { c.industry = industries[c.symbol] || '未映射'; c.industryScope = 'CURRENT_MAPPING'; c.industryAsOf = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10); }
       const current = prices[prices.length - 1];
-      return { ...c, currentPrice: current?.close || null, currentPriceDate: current?.date || null,
+      return { ...c, windowReplay: scope === 'competition' && c.status === 'NOT_ARMED_WINDOW' && c.captureScope !== 'SHADOW_ONLY'
+        ? windowReplay(prices,marketDates,c.decisionDate,asOf) : undefined, currentPrice: current?.close || null, currentPriceDate: current?.date || null,
         alertDateScope: original.alertDate ? 'RECORDED' : c.alertDate ? 'CURRENT_SOURCE_LOOKUP' : 'MISSING',
         moveSinceAlertPct: round(pct(c.alertPrice, current?.close || null)), moveSinceSelectionPct: round(pct(c.decisionPrice, current?.close || null)),
         ageDays: dateDays(asOf, c.decisionDate), visible: c.decisionDate >= visibleSince,

@@ -152,3 +152,11 @@
   .local-regime-forecast { border-left: 0; border-top: 1px solid var(--line); }
   .local-regime-review-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.regime-admission {display:flex; flex-wrap:wrap; gap:5px 16px; align-items:center; margin:6px 0; font-size:13px}
+.regime-admission span {background:#fff; border:1px solid #dde3eb; padding:2px 8px; border-radius:5px; color:#46566a}
+.regime-admission b[data-signal=GOOD_ALLOW] {color:#bb2926}
+.regime-admission b[data-signal=BAD_GUARD] {color:#216b4f}
+.regime-admission b[data-signal=NEUTRAL_WAIT] {color:#915405}
+.pool-health-table {width:100%;white-space:nowrap;text-align:left;font-size:13px}
+.pool-health-table :is(td,th) {padding:5px 10px;border-bottom:1px solid #dfe6ef}
