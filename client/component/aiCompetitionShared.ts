@@ -41,6 +41,7 @@ export function sharedSelections(teams: any[], listScope: string) {
   return [...stocks.values()].map(stock => {
     stock.members.forEach((member: any) => { member.candidates.sort((a: any, b: any) => (b.decisionDate || '').localeCompare(a.decisionDate || '') || a.id.localeCompare(b.id)); member.latest = member.candidates[0]; });
     const sharedDates = [...stock.dates.entries()].filter(([, ids]: any) => ids.size > 1).map(([date, ids]: any) => ({ date, teams: [...ids] })).sort((a, b) => b.date.localeCompare(a.date));
-    return { symbol: stock.symbol, name: stock.name, industry: stock.industry, members: stock.members, teamCount: stock.members.length, sharedDates };
-  }).sort((a, b) => b.teamCount - a.teamCount || a.symbol.localeCompare(b.symbol));
+    const latestDate = [...stock.dates.keys()].sort().pop() || '';
+    return { latestDate, symbol: stock.symbol, name: stock.name, industry: stock.industry, members: stock.members, teamCount: stock.members.length, sharedDates };
+  }).sort((a, b) => b.latestDate.localeCompare(a.latestDate) || b.teamCount - a.teamCount || a.symbol.localeCompare(b.symbol));
 }

@@ -238,7 +238,7 @@ export default function AiCompetitionView(): JSX.Element {
     },
   ];
   const sharedColumns: any[] = [
-    { title: '股票', key: 'stock', fixed: 'left', width: 150, render: (_: any, r: any) => <><strong>{r.name}</strong><div className="ai-sub">{r.symbol}</div></> },
+    { title: '股票 / 最近选股日', key: 'stock', fixed: 'left', width: 150, render: (_: any, r: any) => <><strong>{r.name}</strong><div className="ai-sub">{r.symbol}</div><div className="ai-latest-date">{selectionValue(r.latestDate)}</div></> },
     { title: 'Industry', dataIndex: 'industry', width: 90 },
     {
       title: '选股来源对照', key: 'shared', width: 230,
