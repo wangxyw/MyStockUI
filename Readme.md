@@ -14,9 +14,11 @@ yarn start_dev  //to start front-end
 yarn start      //to start nodejs server, default port:3005, use 'PORT:*** yarn start' to start on your port
 
 ## Update trading days
-npm install request
-node ./routes/caculate_date.js ${year} //Update once a year after offical holidays is announced 
-e.g. node caculate_date.js 2024
+
+```sh
+node routes/caculate_date.js 2027 --check
+node routes/caculate_date.js 2027
+```
 
 ## AI 团队模拟竞赛
 
@@ -80,3 +82,5 @@ Codex快照已有 `schema_version=1`，其他显式版本会被拒绝；Deepseek
 缺目录、缺文件、字段缺失、未知快照版本返回HTTP503及具体错误代码；
 不会将缺数据当成零候选。首次加载显示错误，刷新失败保留上次完成结果并提示未更新。
 某队内部文件缺失或未完成对齐时暂停三队比较，避免缺一队还给出完整排名。
+
+Trading calendars use the reviewed annual exchange notices in `config/trading_calendar_holidays.json`. Add each new year with its official source URLs, holiday ranges, weekend closures, and verified trading-day count before running the updater. Weekends stay closed, including government make-up workdays. Missing or inconsistent schedules stop the update. `--reference FILE` additionally checks against a verified full-year `{holiday, workday}` calendar.

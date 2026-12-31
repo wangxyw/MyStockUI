@@ -15,21 +15,43 @@ function validateDate(day, year) {
   }
 }
 
-function parseHolidayResponse(body, year) {
+// Each year is transcribed from the exchange notice and reviewed before publication.
+function readExchangeHolidays(year) {
   year = validateYear(year);
-  const payload = JSON.parse(body);
-  if (!payload || payload.code !== 0 || !payload.holiday || typeof payload.holiday !== 'object' || Array.isArray(payload.holiday)) {
-    throw new Error('Invalid holiday response; calendar was not changed');
+  const schedules = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../config/trading_calendar_holidays.json'), 'utf8'));
+  const entry = schedules[year];
+  if (!entry || entry.verified !== true || !Array.isArray(entry.sources) || !entry.sources.length
+      || !Array.isArray(entry.closedRanges) || !entry.closedRanges.length
+      || !Array.isArray(entry.weekendClosures) || !Number.isInteger(entry.expectedTradingDays)) {
+    throw new Error(`No verified exchange schedule for ${year}; add the official annual notice to config/trading_calendar_holidays.json first`);
   }
-  const holidays = [];
-  for (const [key, item] of Object.entries(payload.holiday)) {
-    if (!item || typeof item.holiday !== 'boolean') throw new Error('Invalid holiday flag; calendar was not changed');
-    validateDate(item.date, year);
-    if (key !== item.date.slice(5)) throw new Error('Holiday key/date mismatch; calendar was not changed');
-    if (item.holiday) holidays.push(item.date);
+  for (const source of entry.sources) {
+    const url = new URL(source);
+    if (url.protocol !== 'https:' || !/(^|\.)(sse\.com|szse|bse)\.cn$/.test(url.hostname)) {
+      throw new Error('Exchange notice must use an official exchange URL');
+    }
   }
-  if (!holidays.length) throw new Error('Holiday data is empty; calendar was not changed');
-  return holidays;
+  const holidays = new Set();
+  for (const range of entry.closedRanges) {
+    validateDate(range.start, year);
+    validateDate(range.end, year);
+    if (!range.name || range.start > range.end) throw new Error('Invalid exchange holiday range');
+    for (const day = new Date(`${range.start}T00:00:00Z`); day <= new Date(`${range.end}T00:00:00Z`); day.setUTCDate(day.getUTCDate() + 1)) {
+      const key = day.toISOString().slice(0, 10);
+      if (holidays.has(key)) throw new Error('Overlapping exchange holiday ranges');
+      holidays.add(key);
+    }
+  }
+  for (const day of entry.weekendClosures) {
+    validateDate(day, year);
+    if (![0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay())) throw new Error('Weekend closure must fall on a weekend');
+    holidays.add(day);
+  }
+  const result = [...holidays].sort();
+  if (getTradingDays(year, result).length !== entry.expectedTradingDays) {
+    throw new Error('Trading day count differs from the reviewed exchange schedule; calendar was not changed');
+  }
+  return result;
 }
 
 function getTradingDays(year, holidays) {
@@ -86,34 +108,35 @@ function parseArguments(args) {
 
 function updateCalendar(year, options = {}) {
   year = validateYear(year);
-  const request = require('request');
-  request({ method: 'GET', url: `https://timor.tech/api/holiday/year/${year}/`, timeout: 30000 }, (error, response, body) => {
-    if (error) throw error;
-    if (!response || response.statusCode !== 200) throw new Error('Holiday request failed; calendar was not changed');
-    const holidays = parseHolidayResponse(body, year);
-    const original = fs.readFileSync(calendarPath, 'utf8');
-    const calendar = JSON.parse(original);
-    const reference = options.referencePath ? JSON.parse(fs.readFileSync(options.referencePath, 'utf8')) : calendar;
-    const updated = replaceCalendarYear(calendar, year, holidays, reference);
-    const count = updated.workday.filter(day => day.startsWith(year + '-')).length;
-    if (options.check) {
-      console.log(`Checked ${year}: ${count} trading days; no file written`);
-      return;
-    }
-    if (fs.readFileSync(calendarPath, 'utf8') !== original) throw new Error('Calendar changed during validation; calendar was not overwritten');
-    const temporaryPath = `${calendarPath}.${process.pid}.tmp`;
-    try {
-      fs.writeFileSync(temporaryPath, JSON.stringify(updated, null, 4) + '\n');
-      fs.renameSync(temporaryPath, calendarPath);
-    } finally {
-      if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
-    }
-    console.log(`Updated ${year}: ${count} trading days`);
-  });
+  const holidays = readExchangeHolidays(year);
+  const original = fs.readFileSync(calendarPath, 'utf8');
+  const calendar = JSON.parse(original);
+  const reference = options.referencePath ? JSON.parse(fs.readFileSync(options.referencePath, 'utf8'))
+    : { holiday: holidays, workday: getTradingDays(year, holidays) };
+  const updated = replaceCalendarYear(calendar, year, holidays, reference);
+  const count = updated.workday.filter(day => day.startsWith(year + '-')).length;
+  if (options.check) {
+    console.log(`Checked ${year}: ${count} trading days; no file written`);
+    return;
+  }
+  if (fs.readFileSync(calendarPath, 'utf8') !== original) throw new Error('Calendar changed during validation; calendar was not overwritten');
+  const temporaryPath = `${calendarPath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temporaryPath, JSON.stringify(updated, null, 4) + '\n');
+    fs.renameSync(temporaryPath, calendarPath);
+  } finally {
+    if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
+  }
+  console.log(`Updated ${year}: ${count} trading days`);
 }
 
-module.exports = { getTradingDays, replaceCalendarYear, parseHolidayResponse, parseArguments };
+module.exports = { getTradingDays, replaceCalendarYear, readExchangeHolidays, parseArguments };
 if (require.main === module) {
-  const {year, options} = parseArguments(process.argv.slice(2));
-  updateCalendar(year, options);
+  try {
+    const {year, options} = parseArguments(process.argv.slice(2));
+    updateCalendar(year, options);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }
