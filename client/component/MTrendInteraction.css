@@ -5,18 +5,43 @@
 .m-trend-date-axis span::before { content: ''; position: absolute; left: 50%; top: 0; height: 3px; border-left: 1px solid #a3afbf; }
 .m-trend-anomaly-day { flex: 1 1 0; min-width: 0; height: 100%; padding: 0; border: 0; cursor: pointer; }
 .m-trend-anomaly-day:focus-visible { position: relative; outline: 2px solid #2f5680; z-index: 1; }
-.m-trend-date-guide { position: absolute; top: 0; bottom: 0; border-left: 1px solid #125bc3; pointer-events: none; z-index: 2; }
-.m-trend-date-guide.is-preview { border-left-style: dashed; }
+.m-trend-date-guide {
+  --guide-color: #064dc4;
+  position: absolute;
+  inset-block: 0;
+  width: 3px;
+  transform: translateX(-50%);
+  background: var(--guide-color);
+  box-shadow: 0 0 0 1px #fff, 0 0 0 4px rgba(6, 77, 196, .14);
+  pointer-events: none;
+  z-index: 2;
+}
+.m-trend-date-guide.is-preview {
+  --guide-color: #1261db;
+  background: repeating-linear-gradient(to bottom, var(--guide-color) 0 6px, #fff 6px 9px);
+}
+.m-trend-date-lane .m-trend-date-guide::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -5px;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top: 6px solid var(--guide-color);
+  filter: drop-shadow(0 1px 0 white);
+}
 .m-trend-date-guide > span {
   position: absolute;
   top: 0;
+  left: 50%;
   transform: translateX(-50%);
-  padding: 1px 4px;
+  padding: 2px 5px;
   white-space: nowrap;
-  border-radius: 3px;
-  background: #125bc3;
+  border-radius: 4px;
+  background: var(--guide-color);
+  box-shadow: 0 0 0 1px #fff;
   color: #fff;
-  font: 11px/16px system-ui, sans-serif;
+  font: 600 12px/16px system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
@@ -56,3 +81,16 @@
   .da-trends .ant-card-head .ant-card-head-title { font-size: 19px; }
   .da-trends .ant-card-head .ant-card-extra { padding: 0 0 8px; margin-left: 0; }
 }
+
+.filter-env { margin: 12px 0; color: #50647b; font-size: 13px; font-variant-numeric: tabular-nums; }
+.filter-env-head, .filter-env-gates > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.filter-env-head { margin-bottom: 8px; }
+.filter-env-head > span:last-child { margin-left: auto; }
+.filter-env-head i { display: inline-block; width: 12px; height: 8px; margin: 0 4px 0 10px; border-radius: 2px; }
+.filter-env-stats, .filter-env-gates { display: grid; gap: 8px; margin: 10px 0; }
+.filter-env-stats { grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); background: #f2f6fb; border-radius: 6px; padding: 9px 12px; }
+.filter-env-stats b { display: block; font-size: 19px; line-height: 1.35; }
+.filter-env b { color: #1c3654; }
+.filter-env-gates { grid-template-columns: repeat(auto-fit,minmax(min(395px,100%),1fr)); }
+.filter-env small { font-size: 12px; }
+.filter-env summary { cursor: pointer; color: #255d99; }

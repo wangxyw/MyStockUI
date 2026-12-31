@@ -1,3 +1,4 @@
+import { filterEnvironment } from './filterEnvironment';
 import { workdays as tradeDays } from './utils';
 import { createFocusJourneyRouter, journey } from './focusJourney';
 import request from 'axios';
@@ -6335,7 +6336,33 @@ router.get('/board/board_trend', (req: Request, res: Response) => {
   });
 });
 
-// 10. 加在 index.ts 的 router 中
+// Mirror auto_rules.rb. Keep dates with zero eligible quotes so gaps cannot shorten the window.
+async function loadFilterEnvironment(cutoff: string) {
+  const valid = 'finalprice > 0 AND totaltradevalue > 0 AND pricechangepct BETWEEN -99.999 AND 100';
+  const daily = await queryDB(`
+    SELECT LEFT(datestr,10) AS day_key, SUM(${valid}) AS n,
+      AVG(CASE WHEN ${valid} THEN pricechangepct END) AS market_return
+    FROM stock_day_common_data WHERE datestr < '${cutoff}'
+    GROUP BY day_key ORDER BY day_key`) as {day_key: string; n: number; market_return: number | null}[];
+  return filterEnvironment(daily.map(row => ({
+    date: row.day_key, change: row.n >= 4000 && row.market_return != null ? Number(row.market_return) : NaN,
+  })), tradeDays);
+}
+
+let filterCache: { cutoff: string; at: number; rows: ReturnType<typeof filterEnvironment> } | undefined;
+router.get('/alarm_filter_environment', async (req, res) => {
+  try {
+    const cutoff = marketSnapshotCutoff();
+    if (req.query.refresh !== '1' && filterCache?.cutoff === cutoff && Date.now() - filterCache.at < 300000)
+      return res.json({ rows: filterCache.rows });
+    const rows = await loadFilterEnvironment(cutoff);
+    filterCache = { cutoff, at: Date.now(), rows };
+    return res.json({ rows });
+  } catch {
+    return res.status(500).json({ error: '报警过滤环境暂不可用' });
+  }
+});
+
 // Compare the same names at both closes. No post-selection returns or live holdings.
 router.get('/pool_health', async (req, res) => {
   const date = String(req.query.date || '');

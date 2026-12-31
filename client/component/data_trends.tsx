@@ -99,6 +99,82 @@ const getMTrendPresetViewport = (dates: string[], preset: string) => {
   return { start: Math.max(0, end - Number(preset) + 1), end };
 };
 
+type FilterDay = {
+  date: string; error?: string; state: 'strong' | 'normal' | 'weak';
+  low: number; high: number; change: number; percentile: number; drop: number; worstDate: string | null;
+  rules: {then: string; revised: string}[];
+};
+const envStates = {
+  strong: ['极端强势', '#bf4548'], normal: ['常态', '#8ca9ca'],
+  weak: ['极端弱势', '#248269'], unknown: ['缺数', '#e0e5eb'],
+};
+function FilterEnvironment({date, dates, ticks, select, refreshing}: {
+  date: string; dates: string[]; ticks: ReturnType<typeof getMTrendTicks>; select: (d: string) => void; refreshing: boolean;
+}) {
+  const [history, setHistory] = useState<Map<string, FilterDay>>();
+  const loaded = useRef(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (refreshing) return;
+    const controller = new AbortController();
+    setFailed(false);
+    setHistory(undefined);
+    fetch('/api/alarm_filter_environment' + (loaded.current ? '?refresh=1' : ''), {signal: controller.signal})
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const body: {rows: FilterDay[]} = await response.json();
+        if (controller.signal.aborted) return;
+        loaded.current = true;
+        setHistory(new Map(body.rows.map(row => [row.date, row])));
+      }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [refreshing]);
+  const item = history?.get(date);
+  const pct = (x: number) => x.toFixed(2) + '%';
+  return <section className="filter-env" data-testid="filter-env">
+    <div className="filter-env-head">
+      <strong className="trend-sub">报警过滤环境</strong><b>{date}</b>
+      {item?.state && !refreshing && <Tag color={envStates[item.state][1]}>{envStates[item.state][0]}</Tag>}
+      <span>{Object.values(envStates).map(([label, color]) => <span key={label}><i style={{background: color}}/>{label}</span>)}</span>
+    </div>
+    {refreshing || (!history && !failed) ? <Spin size="small"/> : failed ? '加载失败，请点击刷新温度重试' : <>
+      <div className="m-trend-date-lane" data-m-date-area role="group" aria-label="报警过滤环境逐日状态"
+        style={{...M_TREND_PLOT_INSETS, display: 'flex', height: 15}}>
+        {dates.map((d, i) => {
+          const v = history?.get(d);
+          const [label, color] = envStates[v?.state || 'unknown'];
+          const text = d + ' · ' + (v?.state ? label + ' · 近5日 ' + pct(v.change) : v?.error || '无收盘数据');
+          return <button className="m-trend-anomaly-day" type="button" key={d} data-date={d} title={text} aria-label={text}
+            aria-pressed={d === date} tabIndex={d === date ? 0 : -1} style={{background: color}}
+            onClick={() => select(d)} onKeyDown={e => onMTrendDateKey(e, dates, i, select)}/>;
+        })}
+        <MTrendDateGuide/>
+      </div>
+      <MTrendDateAxis ticks={ticks}/>
+      {!item?.state ? <p>{item?.error || '无当日收盘数据'} · 两池过滤状态未知</p> : <>
+        <div className="filter-env-stats">
+          {[['近5日复合涨跌',pct(item.change)],['市场分位',pct(item.percentile)],['极弱线 P10',pct(item.low)],
+            ['极强线 P90',pct(item.high)],['近5日最大单日跌幅',pct(item.drop)]].map(([label,value],i) =>
+            <div key={label}>{label}<b>{value}</b>{i === 4 && item.worstDate && <small>{item.worstDate}</small>}</div>)}
+        </div>
+        <div className="filter-env-gates">
+          {item.rules.map((rule,i) => <div key={i}>
+            <b>Record{i+1}</b> {i ? '窄幅波动＋弱反弹' : '低 Beta＋低换手波动'}
+            <Tag color={rule.then === '启用' ? 'blue' : 'default'}>{rule.then}</Tag>
+            {rule.then !== rule.revised && <small>按 2027-01-01 版回看 · {rule.revised}</small>}
+          </div>)}
+        </div>
+        <div>按选中日规则回算市场开关。启用后仍需至少 6 只有效候选，实际剔除以脚本记录为准。</div>
+        <details><summary>分位与保护条件</summary>
+          有效成交股票日涨跌幅等权平均。市场分位为此前 252 个五日复合收益中不高于当期的比例。
+          低于 P10 为极弱，高于 P90 为极强，等于边界按常态。分界线用未舍入值判断。
+          两池自 2026-12-28 起常态启用，极强保护。2027-01-01 起极弱也启用，Record1 在含当日的近 5 个交易日内有单日等权跌幅达到 5% 时仍保护。
+        </details>
+      </>}
+    </>}
+  </section>;
+}
+
 type PoolCounts = {
   book:string; verified:boolean; total:number; used:number; before:number; now:number;
   lossBefore:number; loss:number; up:number; down:number; repeat:number; lows:number; lowKnown:number;
@@ -1262,6 +1338,7 @@ const SimpleAlarmTrend: React.FC = () => {
                 pools={[displayedMTempR1, displayedMTempR2]}
                 visibleDates={visibleMDisplayDates} ticks={mDateTicks} selectedDate={mActiveDate}
                 dailyState={anomalyByDate.get(mActiveDate)?.state} onSelectDate={selectMDate} />
+              {mActiveDate && <FilterEnvironment date={mActiveDate} dates={visibleMDisplayDates} ticks={mDateTicks} select={selectMDate} refreshing={mTempLoading}/>}
               {mActiveDate && <PoolHealth date={mActiveDate} dates={visibleMDisplayDates} ticks={mDateTicks} select={selectMDate} refreshing={mTempLoading}/>}
             </MTrendInteraction>
             <div style={{ marginBottom: 12, fontSize: 13, color: '#595959' }}>
