@@ -28,6 +28,11 @@ export default function FocusJourney({book,symbol,date}:{book:'record1'|'record2
   const marks=p.filter(v=>v.alert && v.stock!==null && v.day!==date);
   const history=!d.verified?'当日无匹配报警':!d.covered?'历史覆盖不足 · 次数未知':
     d.count===1?'近60个交易日首次报警':'近60个交易日第 '+d.count+' 次报警';
+  const repeats=p.slice(1).filter(v=>v.alert);
+  const recent=repeats[repeats.length-1];
+  const relative=recent?.stock!=null && recent.stock>-100 && last.stock!=null
+    ? ((100+last.stock)/(100+recent.stock)-1)*100 : null;
+  const firstRise=p.findIndex(v=>v.stock!=null && v.stock>10+1e-8);
   const option={
     animation:false,grid:{top:44,bottom:30,left:62,right:32},
     tooltip:{trigger:'axis',formatter:(items:any[])=>{
@@ -61,6 +66,12 @@ export default function FocusJourney({book,symbol,date}:{book:'record1'|'record2
       {d.prior ? <>同库上次报警 {d.prior}　相隔 {d.gap} 个交易日　截至本次{base}日　涨跌 {fmt(d.priorReturn)}　低点修复 {fmt(d.priorRepair)}　获利筹码 {levels(d.priorChip,d.chip)}</>:
         '近60个交易日的可查记录中，未找到更早的同库报警。'}
       {!d.verified && ' 本行仅以关注日为走势起点。'}
+      {book==='record2' && d.verified && p.length>1 && <div data-testid="repeat-history" style={{marginTop:6,borderTop:'1px solid #dbe6f4',paddingTop:6}}>
+        <b style={{color:'#245ea8'}}>本次报警后 · D+{p.length-1} / 60</b>{"　"}
+        {recent ? <>再报 {repeats.length} 次　最近 {recent.day}（D+{p.indexOf(recent)}）　图末距再报 {p.length-1-p.indexOf(recent)} 个交易日　较再报日 {fmt(relative)}</> : '暂未见再报'}{"　"}
+        {firstRise>0 ? `首次收盘涨超10% 在 D+${firstRise}` : last.stock==null ? '首次涨超10% 未知' : '截至图末收盘涨幅未超10%'}
+        <div style={{fontSize:12,color:'#526888'}}>按本地留存记录回看，涨超10%以本次报警日收盘为基准，再报不重置日期。后续走势仅供复盘。</div>
+      </div>}
     </div>
     {p.length>1 && <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(165px,1fr))',gap:12}}>
       {metrics.map(([title,value])=><div key={title}><div style={{color:'#62738a',fontSize:12}}>{title}</div><strong style={{fontSize:15,color:'#203a5c'}}>{value}</strong></div>)}
